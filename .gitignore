@@ -1,0 +1,9 @@
+*.log
+*.tmp
+*.bak
+.DS_Store
+.env
+secrets.*
+subscription*.txt
+subscription*.json
+*-token*

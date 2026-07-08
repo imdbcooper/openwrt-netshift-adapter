@@ -1,0 +1,17 @@
+{
+  "luci-app-netshift-happ-adapter": {
+    "description": "Grant access to the local Happ adapter for NetShift",
+    "read": {
+      "file": {
+        "/usr/lib/netshift-happ-adapter.sh": [ "exec" ]
+      },
+      "uci": [ "netshift_happ_adapter" ]
+    },
+    "write": {
+      "file": {
+        "/usr/lib/netshift-happ-adapter.sh": [ "exec" ]
+      },
+      "uci": [ "netshift_happ_adapter" ]
+    }
+  }
+}

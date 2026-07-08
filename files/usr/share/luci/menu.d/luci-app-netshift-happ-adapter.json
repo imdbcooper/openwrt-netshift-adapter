@@ -1,0 +1,14 @@
+{
+  "admin/services/happ-adapter": {
+    "title": "Happ Adapter",
+    "order": 43,
+    "action": {
+      "type": "view",
+      "path": "netshift/happ-adapter"
+    },
+    "depends": {
+      "acl": [ "luci-app-netshift-happ-adapter" ],
+      "uci": { "netshift_happ_adapter": true }
+    }
+  }
+}
