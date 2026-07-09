@@ -91,19 +91,52 @@ if ! jq --slurpfile name_map "$name_map_path" '
     (.tag // .ps // .name // .remarks // "proxy");
   def mapped_name:
     ($name_map[0][(server + ":" + (port | tostring))] // empty);
+  def clean_display_name($name):
+    ($name | split(" #") | join(" ") | split("#") | join(""));
   def mapped_display_name:
-    (mapped_name | split(" #") | join(" ") | split("#") | join(""));
+    (mapped_name | clean_display_name(.));
+  def country_from_server:
+    (server | tostring | ascii_downcase) as $s
+    | if ($s | startswith("ca")) then "🇨🇦 Canada"
+      elif ($s | startswith("de")) then "🇩🇪 Germany"
+      elif ($s | startswith("ee")) then "🇪🇪 Estonia"
+      elif ($s | startswith("fi")) then "🇫🇮 Finland"
+      elif ($s | startswith("kz") or $s == "213.155.29.145") then "🇰🇿 Kazakhstan"
+      elif ($s | startswith("pl")) then "🇵🇱 Poland"
+      elif ($s | startswith("se")) then "🇸🇪 Sweden"
+      elif ($s | startswith("sw") or ($s | startswith("mysw"))) then "🇨🇭 Switzerland"
+      elif ($s | startswith("ne")) then "🇳🇱 Netherlands"
+      elif ($s | startswith("usa") or ($s | startswith("us"))) then "🇺🇸 USA"
+      else empty end;
+  def protocol_suffix:
+    (protocol) as $p | (transport) as $t | (security) as $s
+    | if $p == "trojan" then " [Trojan]"
+      elif $p == "shadowsocks" then " [SS]"
+      elif $t == "grpc" and $s == "reality" then " [gRPC-R]"
+      elif $t == "grpc" then " [gRPC]"
+      elif $p == "vless" and $s == "tls" then " [VLESS-TLS]"
+      elif $p == "vless" then " [VLESS]"
+      else "" end;
+  def auto_display_name:
+    ((country_from_server // empty) + protocol_suffix);
+  def fallback_display_name:
+    (protocol + "-" + transport + "-" + security + "-" + (port | tostring));
+  def display_name:
+    (mapped_display_name // auto_display_name // fallback_display_name);
   def is_bad_name:
     (node_name | tostring | ascii_downcase) as $name
     | ($name | contains("app not supported") or contains("excash.org") or contains("0.0.0.0"));
+  def is_double_route:
+    ((mapped_display_name // node_name) | tostring | contains("/"));
   def is_supported:
     (protocol) as $protocol
     | (transport) as $transport
     | (($protocol | IN("vless", "trojan", "shadowsocks"))
        and ($transport | IN("xhttp", "splithttp") | not)
-       and (is_bad_name | not));
+       and (is_bad_name | not)
+       and (is_double_route | not));
   def readable_tag($index):
-    (mapped_display_name // (protocol + "-" + transport + "-" + security + "-" + (port | tostring) + "-" + (($index + 1) | tostring)));
+    (display_name + " #" + (($index + 1) | tostring));
   {
     outbounds: [configs[] | (.outbounds // [])[] | select(is_supported)]
       | to_entries
@@ -132,6 +165,19 @@ if ! normalize_subscription_to_singbox "$filtered" "$clean" "$SECTION"; then
     exit 1
 fi
 
+renamed="$TMPDIR/renamed.json"
+if ! jq --slurpfile filtered "$filtered" '
+  .outbounds |= (
+    to_entries
+    | map(.value + {tag: ($filtered[0].outbounds[.key].tag // .value.tag)})
+  )
+' "$clean" > "$renamed"; then
+    log "rename failed; keeping previous output"
+    printf 'last_update=rename_failed\nupdated_at=%s\n' "$(date)" > "$status_path"
+    exit 1
+fi
+mv "$renamed" "$clean"
+
 source_nodes="$(jq -r 'def configs: if type == "array" then . else [.] end; [configs[] | (.outbounds // [])[]] | length' "$src" 2>/dev/null)"
 kept_nodes="$(jq -r '.outbounds | length' "$clean" 2>/dev/null)"
 case "$source_nodes" in ''|*[!0-9]*) source_nodes=0 ;; esac
@@ -139,6 +185,8 @@ case "$kept_nodes" in ''|*[!0-9]*) kept_nodes=0 ;; esac
 dropped_nodes=$((source_nodes - kept_nodes))
 xhttp_nodes="$(jq -r 'def configs: if type == "array" then . else [.] end; [configs[] | (.outbounds // [])[] | select(((.streamSettings.network // .transport.type // .network // "") | ascii_downcase) | IN("xhttp", "splithttp"))] | length' "$src" 2>/dev/null)"
 case "$xhttp_nodes" in ''|*[!0-9]*) xhttp_nodes=0 ;; esac
+double_route_nodes="$(jq -r --slurpfile name_map "$name_map_path" 'def configs: if type == "array" then . else [.] end; def port: (.settings.vnext[0].port // .settings.servers[0].port // .server_port // .port // "0"); def server: (.settings.vnext[0].address // .settings.servers[0].address // .settings.servers[0].server // .server // .address // ""); def node_name: (.tag // .ps // .name // .remarks // "proxy"); def mapped_name: ($name_map[0][(server + ":" + (port | tostring))] // empty); [configs[] | (.outbounds // [])[] | select(((mapped_name // node_name) | tostring | contains("/")))] | length' "$src" 2>/dev/null)"
+case "$double_route_nodes" in ''|*[!0-9]*) double_route_nodes=0 ;; esac
 
 if [ "$kept_nodes" -lt "$min_nodes" ]; then
     log "only $kept_nodes node(s) left, below min_nodes=$min_nodes; keeping previous output"
@@ -156,8 +204,9 @@ chmod 0644 "$output_path"
     printf 'kept_nodes=%s\n' "$kept_nodes"
     printf 'dropped_nodes=%s\n' "$dropped_nodes"
     printf 'dropped_xhttp=%s\n' "$xhttp_nodes"
+    printf 'dropped_double_route=%s\n' "$double_route_nodes"
     printf 'output_path=%s\n' "$output_path"
     printf 'updated_at=%s\n' "$(date)"
 } > "$status_path"
 
-log "updated clean subscription: source=$source_nodes kept=$kept_nodes dropped=$dropped_nodes xhttp=$xhttp_nodes"
+log "updated clean subscription: source=$source_nodes kept=$kept_nodes dropped=$dropped_nodes xhttp=$xhttp_nodes double_route=$double_route_nodes"

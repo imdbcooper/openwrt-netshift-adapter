@@ -7,7 +7,8 @@ A small OpenWrt helper for using provider subscriptions with [NetShift](https://
 The project contains:
 
 - a shell adapter that downloads a private provider subscription;
-- filters unsupported or placeholder nodes;
+- filters unsupported, placeholder, or double-route nodes;
+- adds readable country-based node names where possible;
 - converts the remaining nodes through NetShift's own `normalize_subscription_to_singbox` helper;
 - writes a local clean subscription for NetShift;
 - exposes a LuCI page under **Services → Happ Adapter**;
@@ -43,6 +44,9 @@ http://127.0.0.1/netshift-happ/main-clean.json
   - `xhttp`
   - `splithttp`
 - Optional country/name mapping from `/etc/netshift-happ-name-map.json`.
+- Double-route nodes with names like `Russia / Germany` are dropped.
+- New or unmapped nodes get country-based names when the country can be inferred from hostname/IP prefixes.
+- Readable names are re-applied after NetShift normalization, so they remain visible in the generated sing-box subscription.
 - Last-valid-source cache: if a later provider download returns a placeholder or invalid response, the adapter can reuse the last valid downloaded source instead of breaking the existing NetShift output.
 - LuCI status page and manual refresh button.
 
@@ -185,7 +189,8 @@ Failure values include:
 В проекте есть:
 
 - shell-адаптер, который скачивает приватную подписку провайдера;
-- фильтрует неподдерживаемые или заглушечные узлы;
+- фильтрует неподдерживаемые, заглушечные или двойные узлы;
+- добавляет понятные названия стран там, где это можно определить;
 - прогоняет оставшиеся узлы через штатный NetShift-хелпер `normalize_subscription_to_singbox`;
 - записывает локальную очищенную подписку для NetShift;
 - добавляет LuCI-страницу **Services → Happ Adapter**;
@@ -221,6 +226,9 @@ http://127.0.0.1/netshift-happ/main-clean.json
   - `xhttp`
   - `splithttp`
 - Опциональная карта названий/стран из `/etc/netshift-happ-name-map.json`.
+- Двойные узлы с названиями вроде `Russia / Germany` отбрасываются.
+- Новые или неизвестные узлы получают названия со страной, если страну можно определить по hostname/IP-префиксу.
+- Понятные названия повторно применяются после нормализации NetShift, поэтому остаются видны в сгенерированной sing-box-подписке.
 - Кэш последнего валидного источника: если провайдер позже вернул заглушку или невалидный ответ, адаптер может использовать последний валидный скачанный источник и не ломать уже рабочий вывод NetShift.
 - LuCI-страница со статусом и кнопкой ручного обновления.
 
