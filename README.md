@@ -154,6 +154,8 @@ source_nodes=291
 kept_nodes=35
 dropped_nodes=256
 dropped_xhttp=25
+dropped_double_route=3
+gemini_only=0
 output_path=/www/netshift-happ/main-clean.json
 updated_at=...
 ```
@@ -165,6 +167,8 @@ Meaning:
 - `kept_nodes` — nodes kept after filtering and normalization.
 - `dropped_nodes` — nodes removed by filtering or unsupported by NetShift/sing-box.
 - `dropped_xhttp` — nodes using XHTTP/split HTTP, unsupported by the standard OpenWrt `sing-box` package.
+- `dropped_double_route` — nodes removed because their mapped name contains a double-route chain.
+- `gemini_only` — `1` when the adapter keeps only VLESS Reality TCP nodes that match the Gemini-working pattern, excluding known bad exit IPs.
 
 Failure values include:
 
@@ -336,6 +340,8 @@ source_nodes=291
 kept_nodes=35
 dropped_nodes=256
 dropped_xhttp=25
+dropped_double_route=3
+gemini_only=0
 output_path=/www/netshift-happ/main-clean.json
 updated_at=...
 ```
@@ -347,6 +353,8 @@ updated_at=...
 - `kept_nodes` — сколько узлов осталось после фильтрации и нормализации.
 - `dropped_nodes` — сколько узлов отброшено.
 - `dropped_xhttp` — сколько узлов использовали XHTTP/split HTTP, который не поддерживается стандартным OpenWrt `sing-box`.
+- `dropped_double_route` — сколько узлов отброшено из-за названий с цепочкой double-route.
+- `gemini_only` — `1`, если адаптер оставляет только VLESS Reality TCP-ноды с паттерном, похожим на рабочий для Gemini, исключая известные плохие exit IP/ASN-группы.
 
 Возможные ошибки:
 

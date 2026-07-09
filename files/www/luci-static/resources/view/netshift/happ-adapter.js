@@ -16,7 +16,7 @@ return view.extend({
 
   render: function(data) {
     var status = data[0] && data[0].stdout ? data[0].stdout.trim() : "last_update=unknown";
-    var m = new form.Map("netshift_happ_adapter", _("Happ Adapter"), _("Local adapter that converts the Happ subscription into the clean NetShift subscription. The saved private subscription URL is not shown; paste a new URL below only when you want to replace it."));
+    var m = new form.Map("netshift_happ_adapter", _("Happ Adapter"), _("Local adapter that converts provider subscriptions into the clean NetShift subscription. The saved private subscription URL is not shown; paste a new URL below only when you want to replace it."));
     var s = m.section(form.NamedSection, "main", "adapter", _("Adapter settings"));
     s.addremove = false;
     s.anonymous = true;
@@ -28,16 +28,19 @@ return view.extend({
     };
 
     var run = s.option(form.Button, "_run", _("Run now"));
-    run.inputtitle = _("Refresh adapter");
+    run.inputtitle = _("Refresh adapter and NetShift subscription");
     run.inputstyle = "apply";
     run.onclick = function() {
-      ui.showModal(_("Happ Adapter"), [ E("p", {}, _("Refreshing subscription...")) ]);
-      return fs.exec("/usr/lib/netshift-happ-adapter.sh", []).then(function(res) {
-        return fs.exec("/usr/lib/netshift-happ-adapter.sh", ["status"]).then(function(statusRes) {
-          ui.showModal(_("Happ Adapter"), [
-            E("p", {}, res.code === 0 ? _("Refresh finished successfully.") : _("Refresh command returned an error.")),
-            E("pre", { style: "white-space:pre-wrap;max-width:900px" }, statusRes.stdout || "")
-          ]);
+      ui.showModal(_("Happ Adapter"), [ E("p", {}, _("Refreshing adapter and NetShift subscription...")) ]);
+      return fs.exec("/usr/lib/netshift-happ-adapter.sh", []).then(function(adapterRes) {
+        return fs.exec("/usr/bin/netshift", ["subscription_update"]).then(function(netshiftRes) {
+          return fs.exec("/usr/lib/netshift-happ-adapter.sh", ["status"]).then(function(statusRes) {
+            ui.showModal(_("Happ Adapter"), [
+              E("p", {}, adapterRes.code === 0 && netshiftRes.code === 0 ? _("Refresh finished successfully.") : _("Refresh command returned an error.")),
+              E("pre", { style: "white-space:pre-wrap;max-width:900px" }, statusRes.stdout || ""),
+              E("pre", { style: "white-space:pre-wrap;max-width:900px" }, netshiftRes.stdout || netshiftRes.stderr || "")
+            ]);
+          });
         });
       }).catch(function(e) {
         ui.addNotification(null, E("p", {}, e.message || e), "error");
@@ -60,6 +63,16 @@ return view.extend({
 
     var enabled = s.option(form.Flag, "enabled", _("Enabled"));
     enabled.default = "1";
+
+    var provider = s.option(form.ListValue, "provider_mode", _("Provider"));
+    provider.value("excash", _("exCash"));
+    provider.value("phantomflow", _("PhantomFlow"));
+    provider.default = "excash";
+    provider.description = _("Select how the source subscription should be interpreted. The adapter name and output path stay unchanged.");
+
+    var gemini = s.option(form.Flag, "gemini_only", _("Gemini-compatible nodes only"));
+    gemini.default = "0";
+    gemini.description = _("Keep VLESS Reality TCP nodes that match the Gemini-working pattern, while excluding known bad exit IPs. This does not enable risky unsupported transports like XHTTP or Hysteria.");
 
     var ua = s.option(form.Value, "user_agent", _("User-Agent"));
     ua.placeholder = "Happ/1.0";
