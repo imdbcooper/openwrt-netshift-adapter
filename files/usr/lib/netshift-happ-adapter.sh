@@ -88,6 +88,32 @@ source_has_uri_nodes() {
     grep -Eq '^(vless|vmess|trojan|ss|ssr|hy2|hysteria2)://' "$1"
 }
 
+filter_uri_source() {
+    grep -Eiv '^vless://.*[?&]type=(xhttp|splithttp)(&|#|$)' "$decoded" > "$decoded.filtered" || true
+    mv "$decoded.filtered" "$decoded"
+    source_has_uri_nodes "$decoded"
+}
+
+download_source() {
+    curl -sS -L --connect-timeout 15 --max-time 120 -A "$user_agent" "$source_url" -o "$downloaded" && return 0
+
+    case "$source_url" in
+        https://*) ;;
+        *) return 1 ;;
+    esac
+
+    host="${source_url#https://}"
+    host="${host%%/*}"
+    host="${host%%:*}"
+    [ -n "$host" ] || return 1
+
+    direct_ip="$(nslookup "$host" 1.1.1.1 2>/dev/null | awk '/^Address: / && $2 !~ /:/ { print $2; exit }')"
+    [ -n "$direct_ip" ] || return 1
+
+    log "normal download failed; retrying $host with direct DNS result"
+    curl -sS -L --connect-timeout 15 --max-time 120 -A "$user_agent" --resolve "$host:443:$direct_ip" "$source_url" -o "$downloaded"
+}
+
 prepare_excash_source() {
     if source_is_valid "$downloaded"; then
         cp "$downloaded" "$source_cache"
@@ -122,7 +148,7 @@ prepare_phantomflow_source() {
         return 1
     fi
 
-    if normalize_subscription_to_singbox "$decoded" "$src" "$SECTION" && source_is_valid "$src"; then
+    if filter_uri_source && normalize_subscription_to_singbox "$decoded" "$src" "$SECTION" && source_is_valid "$src"; then
         cp "$src" "$source_cache"
         return 0
     fi
@@ -138,7 +164,7 @@ prepare_phantomflow_source() {
     return 1
 }
 
-if curl -sS -L --connect-timeout 15 --max-time 120 -A "$user_agent" "$source_url" -o "$downloaded"; then
+if download_source; then
     case "$provider_mode" in
         phantomflow) prepare_phantomflow_source || exit 1 ;;
         *) prepare_excash_source || exit 1 ;;
@@ -246,24 +272,28 @@ if ! jq --slurpfile name_map "$name_map_path" --arg gemini_only "$gemini_only" '
     exit 1
 fi
 
-if ! normalize_subscription_to_singbox "$filtered" "$clean" "$SECTION"; then
-    log "normalize failed; keeping previous output"
-    printf 'last_update=normalize_failed\nupdated_at=%s\n' "$(date)" > "$status_path"
-    exit 1
-fi
+if [ "$provider_mode" = "phantomflow" ]; then
+    cp "$filtered" "$clean"
+else
+    if ! normalize_subscription_to_singbox "$filtered" "$clean" "$SECTION"; then
+        log "normalize failed; keeping previous output"
+        printf 'last_update=normalize_failed\nprovider_mode=%s\nupdated_at=%s\n' "$provider_mode" "$(date)" > "$status_path"
+        exit 1
+    fi
 
-renamed="$TMPDIR/renamed.json"
-if ! jq --slurpfile filtered "$filtered" '
-  .outbounds |= (
-    to_entries
-    | map(.value + {tag: ($filtered[0].outbounds[.key].tag // .value.tag)})
-  )
-' "$clean" > "$renamed"; then
-    log "rename failed; keeping previous output"
-    printf 'last_update=rename_failed\nupdated_at=%s\n' "$(date)" > "$status_path"
-    exit 1
+    renamed="$TMPDIR/renamed.json"
+    if ! jq --slurpfile filtered "$filtered" '
+      .outbounds |= (
+        to_entries
+        | map(.value + {tag: ($filtered[0].outbounds[.key].tag // .value.tag)})
+      )
+    ' "$clean" > "$renamed"; then
+        log "rename failed; keeping previous output"
+        printf 'last_update=rename_failed\nprovider_mode=%s\nupdated_at=%s\n' "$provider_mode" "$(date)" > "$status_path"
+        exit 1
+    fi
+    mv "$renamed" "$clean"
 fi
-mv "$renamed" "$clean"
 
 source_nodes="$(jq -r 'def configs: if type == "array" then . else [.] end; [configs[] | (.outbounds // [])[]] | length' "$src" 2>/dev/null)"
 kept_nodes="$(jq -r '.outbounds | length' "$clean" 2>/dev/null)"
