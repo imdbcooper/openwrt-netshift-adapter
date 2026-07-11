@@ -4,6 +4,7 @@ umask 077
 
 CONFIG="netshift_happ_adapter"
 SECTION="main"
+CONFIG_PATH="/etc/config/netshift_happ_adapter"
 RUNTIME_DIR="/tmp/run/netshift-happ-adapter"
 FEED_DIR="/tmp/run/netshift-happ-feed"
 STATE_DIR="/etc/netshift-happ-adapter"
@@ -209,16 +210,38 @@ write_settings_snapshot() {
 }
 
 save_settings() {
+    [ ! -L "$CONFIG_PATH" ] || return 1
     [ -f "$PENDING_SETTINGS_PATH" ] && [ ! -L "$PENDING_SETTINGS_PATH" ] || return 1
     chown 0:0 "$PENDING_SETTINGS_PATH" && chmod 0600 "$PENDING_SETTINGS_PATH" || return 1
 
-    pending_enabled="$(jq -r '.enabled // empty' "$PENDING_SETTINGS_PATH")"
-    pending_provider_mode="$(jq -r '.provider_mode // empty' "$PENDING_SETTINGS_PATH")"
-    pending_user_agent="$(jq -r '.user_agent // empty' "$PENDING_SETTINGS_PATH")"
-    pending_min_nodes="$(jq -r '.min_nodes // empty' "$PENDING_SETTINGS_PATH")"
-    pending_gemini_only="$(jq -r '.gemini_only // empty' "$PENDING_SETTINGS_PATH")"
-    pending_source_url="$(jq -r '.source_url // empty' "$PENDING_SETTINGS_PATH")"
+    pending_work="$(mktemp "$STATE_DIR/.settings-pending.XXXXXX")" || return 1
+    if ! cp "$PENDING_SETTINGS_PATH" "$pending_work" ||
+       ! chmod 0600 "$pending_work"; then
+        rm -f "$pending_work"
+        return 1
+    fi
     rm -f "$PENDING_SETTINGS_PATH"
+
+    if ! jq -e '
+        type == "object" and
+        (.enabled | type == "string") and
+        (.provider_mode | type == "string") and
+        (.user_agent | type == "string") and
+        (.min_nodes | type == "string") and
+        (.gemini_only | type == "string") and
+        ((has("source_url") | not) or (.source_url | type == "string"))
+    ' "$pending_work" >/dev/null 2>&1; then
+        rm -f "$pending_work"
+        return 1
+    fi
+
+    pending_enabled="$(jq -r '.enabled' "$pending_work")" || { rm -f "$pending_work"; return 1; }
+    pending_provider_mode="$(jq -r '.provider_mode' "$pending_work")" || { rm -f "$pending_work"; return 1; }
+    pending_user_agent="$(jq -r '.user_agent' "$pending_work")" || { rm -f "$pending_work"; return 1; }
+    pending_min_nodes="$(jq -r '.min_nodes' "$pending_work")" || { rm -f "$pending_work"; return 1; }
+    pending_gemini_only="$(jq -r '.gemini_only' "$pending_work")" || { rm -f "$pending_work"; return 1; }
+    pending_source_url="$(jq -r 'if has("source_url") then .source_url else "" end' "$pending_work")" || { rm -f "$pending_work"; return 1; }
+    rm -f "$pending_work"
 
     case "$pending_enabled" in 0|1) ;; *) return 1 ;; esac
     case "$pending_provider_mode" in excash|phantomflow) ;; *) return 1 ;; esac
@@ -229,15 +252,77 @@ save_settings() {
     case "$pending_user_agent" in *[!A-Za-z0-9._/\ \(\)\;:+-]*) return 1 ;; esac
     [ -z "$pending_source_url" ] || valid_source_url "$pending_source_url" || return 1
 
-    [ -z "$pending_source_url" ] || store_source_url "$pending_source_url" || return 1
-    uci -q set "$CONFIG.$SECTION.enabled=$pending_enabled" || return 1
-    uci -q set "$CONFIG.$SECTION.provider_mode=$pending_provider_mode" || return 1
-    uci -q set "$CONFIG.$SECTION.user_agent=$pending_user_agent" || return 1
-    uci -q set "$CONFIG.$SECTION.min_nodes=$pending_min_nodes" || return 1
-    uci -q set "$CONFIG.$SECTION.gemini_only=$pending_gemini_only" || return 1
-    remove_legacy_options || return 1
-    uci -q commit "$CONFIG" || return 1
-    write_settings_snapshot
+    config_backup="$(mktemp "$STATE_DIR/.config-backup.XXXXXX")" || return 1
+    source_backup="$(mktemp "$STATE_DIR/.source-backup.XXXXXX")" || {
+        rm -f "$config_backup"
+        return 1
+    }
+    settings_backup="$(mktemp "$RUNTIME_DIR/.settings-backup.XXXXXX")" || {
+        rm -f "$config_backup" "$source_backup"
+        return 1
+    }
+    config_existed=0
+    source_existed=0
+    settings_existed=0
+    if [ -f "$CONFIG_PATH" ] && [ ! -L "$CONFIG_PATH" ]; then
+        cp "$CONFIG_PATH" "$config_backup" || {
+            rm -f "$config_backup" "$source_backup" "$settings_backup"
+            return 1
+        }
+        config_existed=1
+    fi
+    if [ -f "$SOURCE_URL_PATH" ] && [ ! -L "$SOURCE_URL_PATH" ]; then
+        cp "$SOURCE_URL_PATH" "$source_backup" || {
+            rm -f "$config_backup" "$source_backup" "$settings_backup"
+            return 1
+        }
+        source_existed=1
+    fi
+    if [ -f "$SETTINGS_PATH" ] && [ ! -L "$SETTINGS_PATH" ]; then
+        cp "$SETTINGS_PATH" "$settings_backup" || {
+            rm -f "$config_backup" "$source_backup" "$settings_backup"
+            return 1
+        }
+        settings_existed=1
+    fi
+
+    settings_applied=0
+    if uci -q set "$CONFIG.$SECTION.enabled=$pending_enabled" &&
+       uci -q set "$CONFIG.$SECTION.provider_mode=$pending_provider_mode" &&
+       uci -q set "$CONFIG.$SECTION.user_agent=$pending_user_agent" &&
+       uci -q set "$CONFIG.$SECTION.min_nodes=$pending_min_nodes" &&
+       uci -q set "$CONFIG.$SECTION.gemini_only=$pending_gemini_only" &&
+       remove_legacy_options &&
+       uci -q commit "$CONFIG" &&
+       { [ -z "$pending_source_url" ] || store_source_url "$pending_source_url"; } &&
+       write_settings_snapshot; then
+        settings_applied=1
+    fi
+
+    if [ "$settings_applied" = "0" ]; then
+        uci -q revert "$CONFIG" || true
+        if [ "$config_existed" = "1" ]; then
+            atomic_copy "$config_backup" "$CONFIG_PATH" 0600 || log "failed to restore adapter UCI config after settings error"
+        else
+            rm -f "$CONFIG_PATH"
+        fi
+        uci -q revert "$CONFIG" || true
+        if [ "$source_existed" = "1" ]; then
+            atomic_copy "$source_backup" "$SOURCE_URL_PATH" 0600 || log "failed to restore source URL after settings error"
+        else
+            rm -f "$SOURCE_URL_PATH"
+        fi
+        if [ "$settings_existed" = "1" ]; then
+            atomic_copy "$settings_backup" "$SETTINGS_PATH" 0600 || log "failed to restore settings snapshot after settings error"
+        else
+            rm -f "$SETTINGS_PATH"
+        fi
+        rm -f "$config_backup" "$source_backup" "$settings_backup"
+        return 1
+    fi
+
+    rm -f "$config_backup" "$source_backup" "$settings_backup"
+    return 0
 }
 
 ensure_adapter_schedule() {
@@ -473,7 +558,7 @@ for private_dir in "$RUNTIME_DIR" "$FEED_DIR" "$STATE_DIR"; do
         exit 1
     }
 done
-[ ! -L /etc/config/netshift_happ_adapter ] && chmod 0600 /etc/config/netshift_happ_adapter 2>/dev/null || true
+[ ! -L "$CONFIG_PATH" ] && chmod 0600 "$CONFIG_PATH" 2>/dev/null || true
 
 [ ! -L "$LOCK_PATH" ] || rm -f "$LOCK_PATH"
 exec 9> "$LOCK_PATH" || exit 1

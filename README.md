@@ -53,6 +53,7 @@ http://127.0.0.1:9080/main-clean.json
 - Restrictive permissions, per-run temporary directories, atomic publication, and a shared lock for cron and LuCI refreshes. The served runtime copy is `0644` because this OpenWrt `uhttpd` rejects stricter static-file modes, but its root-owned document directory is `0700`; persistent feeds, provider caches, URLs, and temporary files remain `0600`.
 - One adapter-managed hourly cron job. The adapter marks NetShift's native subscription schedule as adapter-managed and removes only the redundant direct `netshift subscription_update` entry, so a provider refresh and NetShift import always run as one locked fail-closed pipeline.
 - LuCI status page and manual refresh button.
+- Transactional LuCI settings updates: UCI options, the private source URL, and the non-secret runtime snapshot are restored together if any save step fails.
 
 ## Not supported yet
 
@@ -60,6 +61,17 @@ http://127.0.0.1:9080/main-clean.json
 - Automatic installation as an `.ipk` / `.apk` package.
 
 Those formats can be added later, but the current version intentionally mirrors the tested OpenWrt/NetShift setup.
+
+## Tests
+
+Run the static security assertions and the isolated behavioral fault-injection suite:
+
+```sh
+sh tests/security-check.sh
+sh tests/behavior-save-settings.sh
+```
+
+The behavioral suite requires `bubblewrap`. It executes the real adapter entrypoint in a temporary mount namespace and verifies transactional rollback for malformed settings, UCI failures, secret and snapshot publication failures, unsafe symlinks, schedule reconciliation failures, and lock contention. It does not access the provider or the host's OpenWrt configuration.
 
 ## Requirements
 
@@ -200,6 +212,7 @@ Failure values include:
 
 - The saved subscription URL is intentionally hidden in LuCI.
 - The LuCI page has a blank password-style `New source URL` field. It only replaces the saved URL when a new value is entered.
+- Settings submitted by LuCI are validated before application and committed transactionally. A failed UCI commit, secret publication, or runtime snapshot update restores the previous settings and source URL.
 - Secret-bearing directories are root-owned `0700`. The served runtime feed is `0644` inside its non-traversable `0700` document directory; persistent feeds, provider caches, URLs, and temporary files are `0600`. The feed server binds only to IPv4 loopback.
 - `output_path`, `status_path`, and `name_map_path` are fixed by the root script and are not editable through LuCI.
 - After NetShift accepts the new loopback feed, the adapter removes the legacy `/www/netshift-happ/main-clean.json` and old secret-bearing `/tmp` artifacts.
@@ -408,6 +421,7 @@ updated_at=...
 
 - Сохранённая ссылка подписки специально не показывается в LuCI.
 - На LuCI-странице есть пустое парольное поле `New source URL`. Оно заменяет сохранённую ссылку только если туда введено новое значение.
+- Настройки из LuCI проверяются до применения и сохраняются транзакционно. При ошибке UCI, записи секрета или runtime snapshot адаптер восстанавливает прежние настройки и URL.
 - Секретные каталоги принадлежат root и имеют `0700`. Runtime feed имеет `0644` внутри непроходимого docroot `0700`; persistent feed, provider cache, URL и временные файлы имеют `0600`. HTTP listener привязан только к IPv4 loopback.
 - `output_path`, `status_path` и `name_map_path` фиксированы root-скриптом и не редактируются через LuCI.
 - После успешного импорта нового loopback feed адаптер удаляет старый `/www/netshift-happ/main-clean.json` и старые секретные артефакты из `/tmp`.

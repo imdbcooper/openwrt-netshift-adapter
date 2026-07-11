@@ -56,6 +56,10 @@ grep -F 'printf '\''%s\n'\'' "$ADAPTER_CRON"' "$ADAPTER" >/dev/null
 grep -F 'crontab "$cron_previous" || true' "$ADAPTER" >/dev/null
 grep -F 'netshift.main.subscription_update_interval=1h' "$ADAPTER" >/dev/null
 grep -F 'publish_if_changed "$migration_feed" "$PERSISTENT_OUTPUT"' "$ADAPTER" >/dev/null
+grep -F 'atomic_copy "$config_backup" "$CONFIG_PATH" 0600' "$ADAPTER" >/dev/null
+grep -F 'atomic_copy "$source_backup" "$SOURCE_URL_PATH" 0600' "$ADAPTER" >/dev/null
+grep -F 'atomic_copy "$settings_backup" "$SETTINGS_PATH" 0600' "$ADAPTER" >/dev/null
+grep -F '[ ! -L "$CONFIG_PATH" ] || return 1' "$ADAPTER" >/dev/null
 
 migration_update_line="$(grep -n 'if ! run_netshift_subscription_update > "$NETSHIFT_LOG"' "$ADAPTER" | sed -n '1s/:.*//p')"
 migration_persist_line="$(grep -n 'publish_if_changed "$migration_feed" "$PERSISTENT_OUTPUT"' "$ADAPTER" | sed -n '1s/:.*//p')"
