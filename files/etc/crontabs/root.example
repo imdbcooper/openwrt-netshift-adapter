@@ -1,2 +1,1 @@
-7 * * * * /usr/lib/netshift-happ-adapter.sh >/tmp/netshift-happ-adapter.cron.log 2>&1
-17 * * * * /usr/bin/netshift subscription_update >/tmp/netshift-subscription-update.log 2>&1
+7 * * * * /usr/lib/netshift-happ-adapter.sh refresh >/dev/null 2>&1

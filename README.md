@@ -10,12 +10,12 @@ The project contains:
 - filters unsupported, placeholder, or double-route nodes;
 - adds readable country-based node names where possible;
 - converts the remaining nodes through NetShift's own `normalize_subscription_to_singbox` helper;
-- writes a local clean subscription for NetShift;
+- writes a private clean subscription for NetShift outside the main web root;
 - exposes a LuCI page under **Services → Happ Adapter**;
 - shows update status such as `last_update=ok`, node counts, and dropped XHTTP nodes;
 - hides the saved subscription URL in LuCI and only provides a blank replacement field.
 
-No real subscription URLs, tokens, UUIDs, server addresses, passwords, or provider secrets are included in this repository.
+No real subscription URLs, tokens, UUIDs, passwords, or provider credentials are included in this repository. A small static denylist may contain server addresses that are intentionally documented as non-secret filtering data.
 
 ## Why this exists
 
@@ -24,18 +24,18 @@ Some mobile VPN providers expose real nodes only to their own app or to a specif
 This adapter sits between the provider and NetShift:
 
 ```text
-Provider subscription → adapter → /www/netshift-happ/main-clean.json → NetShift
+Provider subscription → adapter → private storage → loopback-only uhttpd → NetShift
 ```
 
 NetShift then uses the local URL:
 
 ```text
-http://127.0.0.1/netshift-happ/main-clean.json
+http://127.0.0.1:9080/main-clean.json
 ```
 
 ## Current capabilities
 
-- Input: JSON subscription where one or more top-level configs contain `outbounds`.
+- Input: exCash JSON subscriptions with `outbounds`, plus PhantomFlow URI-list and base64 URI-list subscriptions.
 - Supported protocols after filtering:
   - `vless`
   - `trojan`
@@ -48,12 +48,14 @@ http://127.0.0.1/netshift-happ/main-clean.json
 - New or unmapped nodes get country-based names when the country can be inferred from hostname/IP prefixes.
 - Readable names are re-applied after NetShift normalization, so they remain visible in the generated sing-box subscription.
 - Last-valid-source cache: if a later provider download returns a placeholder or invalid response, the adapter can reuse the last valid downloaded source instead of breaking the existing NetShift output.
+- Last-known-good clean feed in `/etc/netshift-happ-adapter/main-clean.json`, committed only after NetShift accepts it and restored to private runtime storage after reboot.
+- A dedicated `uhttpd` instance bound only to `127.0.0.1:9080`; generated credentials are never placed under `/www`.
+- Restrictive permissions, per-run temporary directories, atomic publication, and a shared lock for cron and LuCI refreshes. The served runtime copy is `0644` because this OpenWrt `uhttpd` rejects stricter static-file modes, but its root-owned document directory is `0700`; persistent feeds, provider caches, URLs, and temporary files remain `0600`.
+- One adapter-managed hourly cron job. The adapter marks NetShift's native subscription schedule as adapter-managed and removes only the redundant direct `netshift subscription_update` entry, so a provider refresh and NetShift import always run as one locked fail-closed pipeline.
 - LuCI status page and manual refresh button.
 
 ## Not supported yet
 
-- URI-list subscriptions such as `vless://...`, `trojan://...`, `ss://...`.
-- Base64 URI-list subscriptions.
 - Clash YAML subscriptions.
 - Automatic installation as an `.ipk` / `.apk` package.
 
@@ -61,15 +63,15 @@ Those formats can be added later, but the current version intentionally mirrors 
 
 ## Requirements
 
-Tested on OpenWrt 25.x with NetShift 0.9.5 and standard `sing-box`.
+Tested on OpenWrt 25.x with NetShift 0.9.6 and standard `sing-box`.
 
 Required packages:
 
 ```sh
-apk add curl jq
+apk add curl jq uhttpd
 ```
 
-You also need NetShift and LuCI installed and working.
+You also need NetShift and LuCI installed and working. The adapter requires `flock`; it is provided by BusyBox on the tested image. PhantomFlow base64 subscriptions require a `base64` command; it is also provided by BusyBox on the tested image. Install equivalent packages if your build omits either applet.
 
 ## Installation
 
@@ -78,6 +80,9 @@ Copy files from `files/` to the same paths on the router:
 ```sh
 cp files/usr/lib/netshift-happ-adapter.sh /usr/lib/netshift-happ-adapter.sh
 chmod 0755 /usr/lib/netshift-happ-adapter.sh
+
+cp files/etc/init.d/netshift-happ-feed /etc/init.d/netshift-happ-feed
+chmod 0755 /etc/init.d/netshift-happ-feed
 
 cp files/usr/share/luci/menu.d/luci-app-netshift-happ-adapter.json /usr/share/luci/menu.d/
 cp files/usr/share/rpcd/acl.d/luci-app-netshift-happ-adapter.json /usr/share/rpcd/acl.d/
@@ -92,13 +97,22 @@ cp files/etc/config/netshift_happ_adapter.example /etc/config/netshift_happ_adap
 vi /etc/config/netshift_happ_adapter
 ```
 
-Set your real provider URL only on the router:
+Enable the private feed service:
 
-```text
-option source_url 'https://example.com/path/to/your/subscription'
+```sh
+/etc/init.d/netshift-happ-feed enable
+/etc/init.d/netshift-happ-feed start
 ```
 
-Do not commit real subscription URLs to Git.
+On an existing installation that still serves `/www/netshift-happ/main-clean.json`, migrate the already working feed without contacting the provider:
+
+```sh
+/usr/lib/netshift-happ-adapter.sh migrate
+```
+
+The migration validates the existing feed, serves and byte-checks it over loopback, switches NetShift, runs `subscription_update`, and removes the public copy only after NetShift accepts the private feed.
+
+Set the provider URL through the blank password-style **New source URL** field in LuCI. The adapter stores it as `/etc/netshift-happ-adapter/source.url` with mode `0600`, outside UCI/rpcd. Existing installations with `option source_url` are migrated automatically on the first update. Do not commit real subscription URLs to Git.
 
 Reload LuCI services and clear LuCI caches:
 
@@ -119,7 +133,7 @@ Services → Happ Adapter
 Point NetShift to the local generated subscription:
 
 ```text
-http://127.0.0.1/netshift-happ/main-clean.json
+http://127.0.0.1:9080/main-clean.json
 ```
 
 Example UCI snippet:
@@ -128,23 +142,20 @@ Example UCI snippet:
 config section 'main'
     option connection_type 'proxy'
     option proxy_config_type 'subscription'
-    option subscription_url 'http://127.0.0.1/netshift-happ/main-clean.json'
+    option subscription_url 'http://127.0.0.1:9080/main-clean.json'
     option subscription_user_agent 'Happ/1.0'
     option subscription_format_preference 'xray'
 ```
 
-## Cron example
+## Automatic updates
 
-Run the adapter before NetShift's subscription update:
+The adapter installs and maintains one hourly cron job automatically. It removes only the redundant direct `netshift subscription_update` job, preserving unrelated cron entries, so provider download, validation, publication, and NetShift import remain one locked pipeline.
 
-```sh
-7 * * * * /usr/lib/netshift-happ-adapter.sh >/tmp/netshift-happ-adapter.cron.log 2>&1
-17 * * * * /usr/bin/netshift subscription_update >/tmp/netshift-subscription-update.log 2>&1
-```
+Run `/usr/lib/netshift-happ-adapter.sh init` to reconcile the schedule without refreshing the provider feed.
 
 ## Status values
 
-The adapter writes a status file, usually `/tmp/netshift-happ-adapter.status`.
+The adapter writes an atomic private status file at `/tmp/run/netshift-happ-adapter/status`.
 
 Common values:
 
@@ -156,7 +167,10 @@ dropped_nodes=256
 dropped_xhttp=25
 dropped_double_route=3
 gemini_only=0
-output_path=/www/netshift-happ/main-clean.json
+output_path=/tmp/run/netshift-happ-feed/main-clean.json
+persistent_output=/etc/netshift-happ-adapter/main-clean.json
+feed_url=http://127.0.0.1:9080/main-clean.json
+netshift_update=ok
 updated_at=...
 ```
 
@@ -176,13 +190,21 @@ Failure values include:
 - `filter_failed`
 - `normalize_failed`
 - `too_few_nodes`
+- `migration_feed_missing`
+- `migration_listener_failed`
+- `migration_netshift_failed`
+- `migration_schedule_failed`
+- `schedule_failed`
 
 ## Security notes
 
 - The saved subscription URL is intentionally hidden in LuCI.
 - The LuCI page has a blank password-style `New source URL` field. It only replaces the saved URL when a new value is entered.
+- Secret-bearing directories are root-owned `0700`. The served runtime feed is `0644` inside its non-traversable `0700` document directory; persistent feeds, provider caches, URLs, and temporary files are `0600`. The feed server binds only to IPv4 loopback.
+- `output_path`, `status_path`, and `name_map_path` are fixed by the root script and are not editable through LuCI.
+- After NetShift accepts the new loopback feed, the adapter removes the legacy `/www/netshift-happ/main-clean.json` and old secret-bearing `/tmp` artifacts.
 - Do not publish real subscription URLs, tokens, node UUIDs, passwords, private keys, public keys, short IDs, server hostnames, or generated subscription files.
-- Treat `/etc/config/netshift_happ_adapter` as sensitive if it contains your real subscription URL.
+- Treat `/etc/netshift-happ-adapter/` as sensitive and keep it readable only by root.
 
 ---
 
@@ -196,12 +218,12 @@ Failure values include:
 - фильтрует неподдерживаемые, заглушечные или двойные узлы;
 - добавляет понятные названия стран там, где это можно определить;
 - прогоняет оставшиеся узлы через штатный NetShift-хелпер `normalize_subscription_to_singbox`;
-- записывает локальную очищенную подписку для NetShift;
+- записывает приватную очищенную подписку для NetShift вне основного webroot;
 - добавляет LuCI-страницу **Services → Happ Adapter**;
 - показывает статус обновления: `last_update=ok`, количество узлов, сколько отброшено XHTTP и т.д.;
 - скрывает сохранённую ссылку подписки в LuCI и даёт только пустое поле для замены ссылки.
 
-В репозитории нет реальных ссылок подписок, токенов, UUID, адресов серверов, паролей или секретов провайдера.
+В репозитории нет реальных ссылок подписок, токенов, UUID, паролей или credentials провайдера. Небольшой статический denylist может содержать адреса серверов, которые намеренно считаются несекретными данными фильтрации.
 
 ## Зачем это нужно
 
@@ -210,18 +232,18 @@ Failure values include:
 Адаптер стоит между провайдером и NetShift:
 
 ```text
-Подписка провайдера → адаптер → /www/netshift-happ/main-clean.json → NetShift
+Подписка провайдера → адаптер → приватное хранилище → loopback-only uhttpd → NetShift
 ```
 
 А NetShift использует локальную ссылку:
 
 ```text
-http://127.0.0.1/netshift-happ/main-clean.json
+http://127.0.0.1:9080/main-clean.json
 ```
 
 ## Что сейчас умеет
 
-- Входной формат: JSON-подписка, где один или несколько верхнеуровневых конфигов содержат `outbounds`.
+- Входные форматы: JSON-подписка exCash с `outbounds`, а также URI-list и base64 URI-list подписки PhantomFlow.
 - Поддерживаемые протоколы после фильтрации:
   - `vless`
   - `trojan`
@@ -234,12 +256,14 @@ http://127.0.0.1/netshift-happ/main-clean.json
 - Новые или неизвестные узлы получают названия со страной, если страну можно определить по hostname/IP-префиксу.
 - Понятные названия повторно применяются после нормализации NetShift, поэтому остаются видны в сгенерированной sing-box-подписке.
 - Кэш последнего валидного источника: если провайдер позже вернул заглушку или невалидный ответ, адаптер может использовать последний валидный скачанный источник и не ломать уже рабочий вывод NetShift.
+- Последний рабочий очищенный feed хранится в `/etc/netshift-happ-adapter/main-clean.json`, фиксируется только после успешного импорта NetShift и восстанавливается в приватный runtime-каталог после перезагрузки.
+- Отдельный `uhttpd` слушает только `127.0.0.1:9080`; сгенерированные credentials больше не попадают в `/www`.
+- Строгие права, отдельный временный каталог на каждый запуск, атомарная публикация и общий lock для cron/LuCI. Runtime-копия feed имеет `0644`, потому что `uhttpd` этой сборки отказывает статическим файлам с более строгими правами, но её root-owned docroot имеет `0700`; persistent feed, provider cache, URL и временные файлы остаются `0600`.
+- Одно часовое cron-задание под управлением адаптера. Адаптер помечает native-расписание подписки NetShift как управляемое адаптером и удаляет только лишнюю прямую строку `netshift subscription_update`, поэтому обновление провайдера и импорт NetShift всегда выполняются одним locked fail-closed pipeline.
 - LuCI-страница со статусом и кнопкой ручного обновления.
 
 ## Что пока не поддерживается
 
-- URI-list подписки вида `vless://...`, `trojan://...`, `ss://...`.
-- Base64 URI-list подписки.
 - Clash YAML подписки.
 - Автоматическая установка как `.ipk` / `.apk` пакет.
 
@@ -247,15 +271,15 @@ http://127.0.0.1/netshift-happ/main-clean.json
 
 ## Требования
 
-Проверялось на OpenWrt 25.x с NetShift 0.9.5 и стандартным `sing-box`.
+Проверялось на OpenWrt 25.x с NetShift 0.9.6 и стандартным `sing-box`.
 
 Нужные пакеты:
 
 ```sh
-apk add curl jq
+apk add curl jq uhttpd
 ```
 
-Также нужны уже установленные и рабочие NetShift и LuCI.
+Также нужны уже установленные и рабочие NetShift и LuCI. Адаптеру нужна команда `flock`; на протестированной прошивке она входит в BusyBox. Для base64-подписок PhantomFlow нужна команда `base64`, которая на протестированной прошивке также входит в BusyBox. Если в вашей сборке какого-либо applet нет, установите эквивалентный пакет.
 
 ## Установка
 
@@ -264,6 +288,9 @@ apk add curl jq
 ```sh
 cp files/usr/lib/netshift-happ-adapter.sh /usr/lib/netshift-happ-adapter.sh
 chmod 0755 /usr/lib/netshift-happ-adapter.sh
+
+cp files/etc/init.d/netshift-happ-feed /etc/init.d/netshift-happ-feed
+chmod 0755 /etc/init.d/netshift-happ-feed
 
 cp files/usr/share/luci/menu.d/luci-app-netshift-happ-adapter.json /usr/share/luci/menu.d/
 cp files/usr/share/rpcd/acl.d/luci-app-netshift-happ-adapter.json /usr/share/rpcd/acl.d/
@@ -278,13 +305,22 @@ cp files/etc/config/netshift_happ_adapter.example /etc/config/netshift_happ_adap
 vi /etc/config/netshift_happ_adapter
 ```
 
-Реальную ссылку провайдера указывайте только на роутере:
+Включите приватный feed-сервис:
 
-```text
-option source_url 'https://example.com/path/to/your/subscription'
+```sh
+/etc/init.d/netshift-happ-feed enable
+/etc/init.d/netshift-happ-feed start
 ```
 
-Не коммитьте реальные ссылки подписок в Git.
+На существующей установке, где feed ещё доступен как `/www/netshift-happ/main-clean.json`, перенесите уже рабочую копию без обращения к провайдеру:
+
+```sh
+/usr/lib/netshift-happ-adapter.sh migrate
+```
+
+Миграция проверяет существующий feed, публикует и побайтно проверяет его через loopback, переключает NetShift, запускает `subscription_update` и удаляет публичную копию только после успешного принятия private feed.
+
+Укажите ссылку провайдера через пустое парольное поле **New source URL** в LuCI. Адаптер сохраняет её в `/etc/netshift-happ-adapter/source.url` с правами `0600`, вне UCI/rpcd. На существующей установке `option source_url` автоматически переносится при первом обновлении. Не коммитьте реальные ссылки подписок в Git.
 
 Перезагрузите LuCI-сервисы и очистите кэш LuCI:
 
@@ -305,7 +341,7 @@ Services → Happ Adapter
 В NetShift нужно указать локальную сгенерированную подписку:
 
 ```text
-http://127.0.0.1/netshift-happ/main-clean.json
+http://127.0.0.1:9080/main-clean.json
 ```
 
 Пример UCI:
@@ -314,23 +350,20 @@ http://127.0.0.1/netshift-happ/main-clean.json
 config section 'main'
     option connection_type 'proxy'
     option proxy_config_type 'subscription'
-    option subscription_url 'http://127.0.0.1/netshift-happ/main-clean.json'
+    option subscription_url 'http://127.0.0.1:9080/main-clean.json'
     option subscription_user_agent 'Happ/1.0'
     option subscription_format_preference 'xray'
 ```
 
-## Пример cron
+## Автоматические обновления
 
-Адаптер лучше запускать до штатного обновления подписки NetShift:
+Адаптер автоматически устанавливает и поддерживает одно часовое cron-задание. Он удаляет только лишнюю прямую строку `netshift subscription_update`, сохраняя посторонние cron-задания, поэтому загрузка провайдера, валидация, публикация и импорт NetShift остаются единым locked pipeline.
 
-```sh
-7 * * * * /usr/lib/netshift-happ-adapter.sh >/tmp/netshift-happ-adapter.cron.log 2>&1
-17 * * * * /usr/bin/netshift subscription_update >/tmp/netshift-subscription-update.log 2>&1
-```
+Команда `/usr/lib/netshift-happ-adapter.sh init` сверяет расписание без обновления feed провайдера.
 
 ## Статусы
 
-Адаптер пишет статус обычно в `/tmp/netshift-happ-adapter.status`.
+Адаптер атомарно пишет приватный статус в `/tmp/run/netshift-happ-adapter/status`.
 
 Пример успешного статуса:
 
@@ -342,7 +375,10 @@ dropped_nodes=256
 dropped_xhttp=25
 dropped_double_route=3
 gemini_only=0
-output_path=/www/netshift-happ/main-clean.json
+output_path=/tmp/run/netshift-happ-feed/main-clean.json
+persistent_output=/etc/netshift-happ-adapter/main-clean.json
+feed_url=http://127.0.0.1:9080/main-clean.json
+netshift_update=ok
 updated_at=...
 ```
 
@@ -362,10 +398,18 @@ updated_at=...
 - `filter_failed`
 - `normalize_failed`
 - `too_few_nodes`
+- `migration_feed_missing`
+- `migration_listener_failed`
+- `migration_netshift_failed`
+- `migration_schedule_failed`
+- `schedule_failed`
 
 ## Безопасность
 
 - Сохранённая ссылка подписки специально не показывается в LuCI.
 - На LuCI-странице есть пустое парольное поле `New source URL`. Оно заменяет сохранённую ссылку только если туда введено новое значение.
+- Секретные каталоги принадлежат root и имеют `0700`. Runtime feed имеет `0644` внутри непроходимого docroot `0700`; persistent feed, provider cache, URL и временные файлы имеют `0600`. HTTP listener привязан только к IPv4 loopback.
+- `output_path`, `status_path` и `name_map_path` фиксированы root-скриптом и не редактируются через LuCI.
+- После успешного импорта нового loopback feed адаптер удаляет старый `/www/netshift-happ/main-clean.json` и старые секретные артефакты из `/tmp`.
 - Не публикуйте реальные ссылки подписок, токены, UUID узлов, пароли, приватные ключи, public key, short ID, адреса серверов или сгенерированные файлы подписок.
-- Считайте `/etc/config/netshift_happ_adapter` чувствительным файлом, если в нём есть реальная подписка.
+- Считайте `/etc/netshift-happ-adapter/` чувствительным и оставляйте доступ только root.

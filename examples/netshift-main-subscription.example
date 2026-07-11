@@ -1,6 +1,6 @@
 config section 'main'
 	option connection_type 'proxy'
 	option proxy_config_type 'subscription'
-	option subscription_url 'http://127.0.0.1/netshift-happ/main-clean.json'
+	option subscription_url 'http://127.0.0.1:9080/main-clean.json'
 	option subscription_user_agent 'Happ/1.0'
 	option subscription_format_preference 'xray'

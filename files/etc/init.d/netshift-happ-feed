@@ -1,0 +1,83 @@
+#!/bin/sh /etc/rc.common
+
+USE_PROCD=1
+START=98
+STOP=99
+
+ADAPTER_RUNTIME_DIR="/tmp/run/netshift-happ-adapter"
+RUNTIME_DIR="/tmp/run/netshift-happ-feed"
+STATE_DIR="/etc/netshift-happ-adapter"
+RUNTIME_FEED="$RUNTIME_DIR/main-clean.json"
+PERSISTENT_FEED="$STATE_DIR/main-clean.json"
+LEGACY_FEED="/www/netshift-happ/main-clean.json"
+
+ensure_private_dir() {
+	local directory="$1"
+
+	[ ! -L "$directory" ] || return 1
+	mkdir -p "$directory" || return 1
+	chown 0:0 "$directory" || return 1
+	chmod 0700 "$directory"
+}
+
+valid_feed() {
+	[ -f "$1" ] && [ ! -L "$1" ] &&
+		jq -e '.outbounds and (.outbounds | type == "array") and ((.outbounds | length) > 0)' "$1" >/dev/null 2>&1
+}
+
+restore_feed() {
+	local temporary
+
+	valid_feed "$RUNTIME_FEED" && {
+		chown 0:0 "$RUNTIME_FEED"
+		chmod 0644 "$RUNTIME_FEED"
+		return $?
+	}
+
+	rm -f "$RUNTIME_FEED"
+	if valid_feed "$PERSISTENT_FEED"; then
+		source_feed="$PERSISTENT_FEED"
+	elif valid_feed "$LEGACY_FEED"; then
+		source_feed="$LEGACY_FEED"
+	else
+		return 0
+	fi
+
+	temporary="$(mktemp "$RUNTIME_DIR/.main-clean.XXXXXX")" || return 1
+	if cp "$source_feed" "$temporary" &&
+		chmod 0644 "$temporary" &&
+		mv -f "$temporary" "$RUNTIME_FEED"; then
+		return 0
+	fi
+
+	rm -f "$temporary"
+	return 1
+}
+
+start_service() {
+	umask 077
+	ensure_private_dir "$STATE_DIR" || return 1
+	ensure_private_dir "$ADAPTER_RUNTIME_DIR" || return 1
+	ensure_private_dir "$RUNTIME_DIR" || return 1
+	/usr/lib/netshift-happ-adapter.sh init || return 1
+	[ ! -L "$RUNTIME_FEED" ] || return 1
+	restore_feed || return 1
+
+	procd_open_instance
+	procd_set_param command /usr/sbin/uhttpd \
+		-f \
+		-p 127.0.0.1:9080 \
+		-h "$RUNTIME_DIR" \
+		-c /dev/null \
+		-x /__cgi_disabled__ \
+		-S \
+		-D \
+		-N 8 \
+		-T 10 \
+		-k 5 \
+		-r "NetShift private feed"
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}

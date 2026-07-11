@@ -3,17 +3,15 @@
     "description": "Grant access to the local Happ adapter for NetShift",
     "read": {
       "file": {
-        "/usr/lib/netshift-happ-adapter.sh": [ "exec" ],
-        "/usr/bin/netshift": [ "exec" ]
-      },
-      "uci": [ "netshift_happ_adapter" ]
+        "/tmp/run/netshift-happ-adapter/status": [ "read" ],
+        "/tmp/run/netshift-happ-adapter/settings.json": [ "read" ]
+      }
     },
     "write": {
       "file": {
         "/usr/lib/netshift-happ-adapter.sh": [ "exec" ],
-        "/usr/bin/netshift": [ "exec" ]
-      },
-      "uci": [ "netshift_happ_adapter" ]
+        "/etc/netshift-happ-adapter/settings.json.pending": [ "write" ]
+      }
     }
   }
 }
