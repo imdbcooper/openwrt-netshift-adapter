@@ -1,9 +1,35 @@
 *.log
 *.tmp
 *.bak
+*.backup
+*.orig
+*.rej
+*.swp
+*.swo
+*~
 .DS_Store
-.env
+.env*
+!.env.example
 secrets.*
+*.secret
+*.credentials
 subscription*.txt
 subscription*.json
 *-token*
+
+# Local agent and router operational context
+AGENT_CONTEXT.md
+NETSHIFT_CONTEXT.md
+*.local.md
+
+# Local runtime, test, and deployment artifacts
+.cache/
+tmp/
+backups/
+*.trace
+*.pid
+router-state*.tar*
+
+# Kilo local session and worktree state; keep project skills/commands tracked
+.kilo/agent-manager.json
+.kilo/worktrees/
