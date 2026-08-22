@@ -24,6 +24,7 @@ return view.extend({
             user_agent: "Happ/1.0",
             min_nodes: "1",
             gemini_only: "0",
+            dino_youtube_no_ads_only: "0",
             source_configured: "0"
           }
         };
@@ -81,12 +82,18 @@ return view.extend({
     var provider = s.option(form.ListValue, "provider_mode", _("Provider"));
     provider.value("excash", _("exCash"));
     provider.value("phantomflow", _("PhantomFlow"));
+    provider.value("dino", _("DINO"));
     provider.default = "excash";
-    provider.description = _("Select how the source subscription should be interpreted. Generated credentials remain in private storage and are served only on 127.0.0.1:9080.");
+    provider.description = _("Select how the source subscription should be interpreted. DINO keeps only VLESS nodes. Generated credentials remain in private storage and are served only on 127.0.0.1:9080.");
 
     var gemini = s.option(form.Flag, "gemini_only", _("Gemini-compatible nodes only"));
     gemini.default = "0";
     gemini.description = _("Keep VLESS Reality TCP nodes that match the Gemini-working pattern, while excluding known bad exit IPs. This does not enable risky unsupported transports like XHTTP or Hysteria.");
+
+    var youtube = s.option(form.Flag, "dino_youtube_no_ads_only", _("YouTube ad-free nodes only"));
+    youtube.default = "0";
+    youtube.depends("provider_mode", "dino");
+    youtube.description = _("DINO only: keep nodes whose original Happ name contains 'YT без рекламы'. LTE bypass groups remain excluded. The minimum-node safety threshold is reduced to 1 while this intentionally small subset is enabled.");
 
     var ua = s.option(form.Value, "user_agent", _("User-Agent"));
     ua.placeholder = "Happ/1.0";
@@ -113,6 +120,7 @@ return view.extend({
           user_agent: m.data.get("json", "settings", "user_agent") || "Happ/1.0",
           min_nodes: m.data.get("json", "settings", "min_nodes") || "1",
           gemini_only: m.data.get("json", "settings", "gemini_only") || "0",
+          dino_youtube_no_ads_only: m.data.get("json", "settings", "dino_youtube_no_ads_only") || "0",
           source_url: m.data.get("json", "settings", "_new_source_url") || ""
         };
 

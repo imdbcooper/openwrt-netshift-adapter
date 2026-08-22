@@ -168,10 +168,11 @@ normalize_settings() {
     user_agent="$(get_opt user_agent)"
     min_nodes="$(get_opt min_nodes)"
     gemini_only="$(get_opt gemini_only)"
+    dino_youtube_no_ads_only="$(get_opt dino_youtube_no_ads_only)"
 
     [ "$enabled" = "0" ] || enabled="1"
     case "$provider_mode" in
-        phantomflow) ;;
+        dino|phantomflow) ;;
         *) provider_mode="excash" ;;
     esac
     [ -n "$user_agent" ] || user_agent="Happ/1.0"
@@ -179,6 +180,7 @@ normalize_settings() {
     [ "$min_nodes" -ge 1 ] 2>/dev/null || min_nodes=1
     [ "$min_nodes" -le 10000 ] 2>/dev/null || min_nodes=10000
     [ "$gemini_only" = "1" ] || gemini_only="0"
+    [ "$dino_youtube_no_ads_only" = "1" ] || dino_youtube_no_ads_only="0"
 }
 
 write_settings_snapshot() {
@@ -197,8 +199,9 @@ write_settings_snapshot() {
         --arg user_agent "$user_agent" \
         --arg min_nodes "$min_nodes" \
         --arg gemini_only "$gemini_only" \
+        --arg dino_youtube_no_ads_only "$dino_youtube_no_ads_only" \
         --arg source_configured "$source_configured" \
-        '{settings: {enabled: $enabled, provider_mode: $provider_mode, user_agent: $user_agent, min_nodes: $min_nodes, gemini_only: $gemini_only, source_configured: $source_configured}}' \
+        '{settings: {enabled: $enabled, provider_mode: $provider_mode, user_agent: $user_agent, min_nodes: $min_nodes, gemini_only: $gemini_only, dino_youtube_no_ads_only: $dino_youtube_no_ads_only, source_configured: $source_configured}}' \
         > "$settings_temp" &&
        chmod 0600 "$settings_temp" &&
        mv -f "$settings_temp" "$SETTINGS_PATH"; then
@@ -229,6 +232,7 @@ save_settings() {
         (.user_agent | type == "string") and
         (.min_nodes | type == "string") and
         (.gemini_only | type == "string") and
+        (.dino_youtube_no_ads_only | type == "string") and
         ((has("source_url") | not) or (.source_url | type == "string"))
     ' "$pending_work" >/dev/null 2>&1; then
         rm -f "$pending_work"
@@ -240,12 +244,14 @@ save_settings() {
     pending_user_agent="$(jq -r '.user_agent' "$pending_work")" || { rm -f "$pending_work"; return 1; }
     pending_min_nodes="$(jq -r '.min_nodes' "$pending_work")" || { rm -f "$pending_work"; return 1; }
     pending_gemini_only="$(jq -r '.gemini_only' "$pending_work")" || { rm -f "$pending_work"; return 1; }
+    pending_dino_youtube_no_ads_only="$(jq -r '.dino_youtube_no_ads_only' "$pending_work")" || { rm -f "$pending_work"; return 1; }
     pending_source_url="$(jq -r 'if has("source_url") then .source_url else "" end' "$pending_work")" || { rm -f "$pending_work"; return 1; }
     rm -f "$pending_work"
 
     case "$pending_enabled" in 0|1) ;; *) return 1 ;; esac
-    case "$pending_provider_mode" in excash|phantomflow) ;; *) return 1 ;; esac
+    case "$pending_provider_mode" in excash|phantomflow|dino) ;; *) return 1 ;; esac
     case "$pending_gemini_only" in 0|1) ;; *) return 1 ;; esac
+    case "$pending_dino_youtube_no_ads_only" in 0|1) ;; *) return 1 ;; esac
     case "$pending_min_nodes" in ''|*[!0-9]*) return 1 ;; esac
     [ "$pending_min_nodes" -ge 1 ] && [ "$pending_min_nodes" -le 10000 ] || return 1
     [ -n "$pending_user_agent" ] && [ "${#pending_user_agent}" -le 128 ] || return 1
@@ -292,6 +298,7 @@ save_settings() {
        uci -q set "$CONFIG.$SECTION.user_agent=$pending_user_agent" &&
        uci -q set "$CONFIG.$SECTION.min_nodes=$pending_min_nodes" &&
        uci -q set "$CONFIG.$SECTION.gemini_only=$pending_gemini_only" &&
+       uci -q set "$CONFIG.$SECTION.dino_youtube_no_ads_only=$pending_dino_youtube_no_ads_only" &&
        remove_legacy_options &&
        uci -q commit "$CONFIG" &&
        { [ -z "$pending_source_url" ] || store_source_url "$pending_source_url"; } &&
@@ -594,7 +601,8 @@ fi
 
 write_settings_snapshot || true
 required_min_nodes="$min_nodes"
-[ "$gemini_only" = "1" ] && required_min_nodes=1
+[ "$gemini_only" = "1" ] && [ "$provider_mode" != "dino" ] && required_min_nodes=1
+[ "$provider_mode" = "dino" ] && [ "$dino_youtube_no_ads_only" = "1" ] && required_min_nodes=1
 
 rm -f "$RUNTIME_DIR/source.json" "$RUNTIME_DIR/downloaded.source" \
     "$RUNTIME_DIR/decoded.source" "$RUNTIME_DIR/filtered-xray.json" \
@@ -654,6 +662,13 @@ filter_uri_source() {
 
 download_source() {
     printf 'url = "%s"\n' "$source_url" > "$curl_config" || return 1
+    if [ "$provider_mode" = "dino" ]; then
+        type generate_hwid >/dev/null 2>&1 || return 1
+        dino_hwid="$(generate_hwid 2>/dev/null)" || return 1
+        [ "${#dino_hwid}" -ge 10 ] && [ "${#dino_hwid}" -le 64 ] || return 1
+        case "$dino_hwid" in *[!A-Za-z0-9=-]*) return 1 ;; esac
+        printf 'header = "X-HWID: %s"\n' "$dino_hwid" >> "$curl_config" || return 1
+    fi
     chmod 0600 "$curl_config"
     : > "$PROVIDER_LOG"
     chmod 0600 "$PROVIDER_LOG"
@@ -721,6 +736,7 @@ prepare_phantomflow_source() {
 if download_source; then
     case "$provider_mode" in
         phantomflow) prepare_phantomflow_source || exit 1 ;;
+        dino|excash) prepare_excash_source || exit 1 ;;
         *) prepare_excash_source || exit 1 ;;
     esac
 elif [ -f "$source_cache" ] && source_is_valid "$source_cache"; then
@@ -732,7 +748,8 @@ else
     exit 1
 fi
 
-if ! jq --slurpfile name_map "$name_map_path" --arg provider_mode "$provider_mode" --arg gemini_only "$gemini_only" '
+if ! jq --slurpfile name_map "$name_map_path" --arg provider_mode "$provider_mode" --arg gemini_only "$gemini_only" --arg dino_youtube_no_ads_only "$dino_youtube_no_ads_only" '
+# ADAPTER_FILTER_PROGRAM_BEGIN
   def configs: if type == "array" then . else [.] end;
   def protocol:
     ((.protocol // .type // "") | ascii_downcase);
@@ -746,8 +763,12 @@ if ! jq --slurpfile name_map "$name_map_path" --arg provider_mode "$provider_mod
     (.settings.vnext[0].address // .settings.servers[0].address // .settings.servers[0].server // .server // .address // "");
   def node_name:
     (.tag // .ps // .name // .remarks // "proxy");
+  def provider_label:
+    ([.__provider_remarks?, .tag?, .name?, .remarks?, .ps?] | map(select(type == "string")) | join(" ") | ascii_downcase);
+  def provider_remarks:
+    ((.__provider_remarks // "") | tostring | ascii_downcase);
   def mapped_name:
-    (if $provider_mode == "phantomflow" then empty else ($name_map[0][(server + ":" + (port | tostring))] // empty) end);
+    (if ($provider_mode == "phantomflow" or $provider_mode == "dino") then empty else ($name_map[0][(server + ":" + (port | tostring))] // empty) end);
   def clean_display_name($name):
     ($name | split(" #") | join(" ") | split("#") | join(""));
   def mapped_display_name:
@@ -779,12 +800,21 @@ if ! jq --slurpfile name_map "$name_map_path" --arg provider_mode "$provider_mod
   def fallback_display_name:
     (protocol + "-" + transport + "-" + security + "-" + (port | tostring));
   def display_name:
-    (if $provider_mode == "phantomflow" then (node_name | clean_display_name(.)) else (mapped_display_name // auto_display_name // fallback_display_name) end);
+    (if $provider_mode == "dino" then
+       ((.__provider_remarks // "") as $remarks
+        | if ($remarks | type == "string" and length > 0) then clean_display_name($remarks) else (node_name | clean_display_name(.)) end)
+     elif $provider_mode == "phantomflow" then (node_name | clean_display_name(.))
+     else (mapped_display_name // auto_display_name // fallback_display_name) end);
   def is_bad_name:
     (node_name | tostring | ascii_downcase) as $name
     | ($name | contains("app not supported") or contains("excash.org") or contains("0.0.0.0"));
   def is_double_route:
     ((mapped_display_name // node_name) | tostring | contains("/"));
+  def is_dino_lte:
+    ($provider_mode == "dino" and (provider_label | contains("lte")));
+  def is_dino_youtube_no_ads:
+    (provider_remarks) as $remarks
+    | (($remarks | contains("yt")) and ($remarks | contains("без рекламы")));
   def reality_sni:
     (.streamSettings.realitySettings.serverName // .streamSettings.tlsSettings.serverName // .tls.server_name // .server_name // "");
   def utls_fingerprint:
@@ -807,19 +837,25 @@ if ! jq --slurpfile name_map "$name_map_path" --arg provider_mode "$provider_mod
   def is_supported:
     (protocol) as $protocol
     | (transport) as $transport
-    | ((if $provider_mode == "phantomflow" then ($protocol | IN("vless", "trojan")) else ($protocol | IN("vless", "trojan", "shadowsocks")) end)
-       and ($transport | IN("xhttp", "splithttp") | not)
-       and (is_bad_name | not)
-       and (is_double_route | not)
-       and (($gemini_only != "1") or is_gemini_candidate));
+    | ((if $provider_mode == "dino" then ($protocol == "vless") elif $provider_mode == "phantomflow" then ($protocol | IN("vless", "trojan")) else ($protocol | IN("vless", "trojan", "shadowsocks")) end)
+        and ($transport | IN("xhttp", "splithttp") | not)
+        and (is_bad_name | not)
+        and (is_double_route | not)
+        and (is_dino_lte | not)
+        and (($provider_mode != "dino") or ($dino_youtube_no_ads_only != "1") or is_dino_youtube_no_ads)
+        and (($provider_mode == "dino") or ($gemini_only != "1") or is_gemini_candidate));
   def readable_tag($index):
     (display_name + " #" + (($index + 1) | tostring));
   {
-    outbounds: [configs[] | (.outbounds // [])[] | select(is_supported)]
-      | if $gemini_only == "1" then unique_by((server | tostring) + ":" + (port | tostring)) else . end
+    outbounds: ([configs[] as $config
+      | ($config.outbounds // [])[]
+      | . + {__provider_remarks: ($config.remarks // "")}
+      | select(is_supported)]
+      | if ($gemini_only == "1" and $provider_mode != "dino") then unique_by((server | tostring) + ":" + (port | tostring)) else . end
       | to_entries
-      | map(.key as $index | .value as $outbound | $outbound + {tag: ($outbound | readable_tag($index))})
+      | map(.key as $index | .value as $outbound | ($outbound | del(.__provider_remarks)) + {tag: ($outbound | readable_tag($index))}))
   }
+# ADAPTER_FILTER_PROGRAM_END
 ' "$src" > "$filtered"; then
     log "filter failed; keeping previous output"
     write_status filter_failed "provider_mode=$provider_mode"
@@ -857,8 +893,44 @@ xhttp_nodes="$(jq -r 'def configs: if type == "array" then . else [.] end; [conf
 case "$xhttp_nodes" in ''|*[!0-9]*) xhttp_nodes=0 ;; esac
 hysteria2_nodes="$(jq -r 'def configs: if type == "array" then . else [.] end; [configs[] | (.outbounds // [])[] | select(((.type // .protocol // "") | ascii_downcase) | IN("hysteria2", "hy2"))] | length' "$src" 2>/dev/null)"
 case "$hysteria2_nodes" in ''|*[!0-9]*) hysteria2_nodes=0 ;; esac
-double_route_nodes="$(jq -r --slurpfile name_map "$name_map_path" --arg provider_mode "$provider_mode" 'def configs: if type == "array" then . else [.] end; def port: (.settings.vnext[0].port // .settings.servers[0].port // .server_port // .port // "0"); def server: (.settings.vnext[0].address // .settings.servers[0].address // .settings.servers[0].server // .server // .address // ""); def node_name: (.tag // .ps // .name // .remarks // "proxy"); def mapped_name: (if $provider_mode == "phantomflow" then empty else ($name_map[0][(server + ":" + (port | tostring))] // empty) end); [configs[] | (.outbounds // [])[] | select(((mapped_name // node_name) | tostring | contains("/")))] | length' "$src" 2>/dev/null)"
+double_route_nodes="$(jq -r --slurpfile name_map "$name_map_path" --arg provider_mode "$provider_mode" 'def configs: if type == "array" then . else [.] end; def port: (.settings.vnext[0].port // .settings.servers[0].port // .server_port // .port // "0"); def server: (.settings.vnext[0].address // .settings.servers[0].address // .settings.servers[0].server // .server // .address // ""); def node_name: (.tag // .ps // .name // .remarks // "proxy"); def mapped_name: (if ($provider_mode == "phantomflow" or $provider_mode == "dino") then empty else ($name_map[0][(server + ":" + (port | tostring))] // empty) end); [configs[] | (.outbounds // [])[] | select(((mapped_name // node_name) | tostring | contains("/")))] | length' "$src" 2>/dev/null)"
 case "$double_route_nodes" in ''|*[!0-9]*) double_route_nodes=0 ;; esac
+dino_lte_nodes="$(jq -r --arg provider_mode "$provider_mode" '
+  def configs: if type == "array" then . else [.] end;
+  def protocol: ((.protocol // .type // "") | ascii_downcase);
+  def provider_label($config_remarks): ([$config_remarks, .tag?, .name?, .remarks?, .ps?] | map(select(type == "string")) | join(" ") | ascii_downcase);
+  [configs[] as $config
+    | ($config.outbounds // [])[]
+    | select($provider_mode == "dino"
+        and protocol == "vless"
+        and (provider_label($config.remarks // "") | contains("lte")))]
+  | length
+' "$src" 2>/dev/null)"
+case "$dino_lte_nodes" in ''|*[!0-9]*) dino_lte_nodes=0 ;; esac
+dino_youtube_filtered_nodes="$(jq -r --arg provider_mode "$provider_mode" --arg enabled "$dino_youtube_no_ads_only" '
+  def configs: if type == "array" then . else [.] end;
+  def protocol: ((.protocol // .type // "") | ascii_downcase);
+  def transport: ((.streamSettings.network // .transport.type // .network // "tcp") | ascii_downcase);
+  def node_name: (.tag // .ps // .name // .remarks // "proxy");
+  def provider_label($config_remarks): ([$config_remarks, .tag?, .name?, .remarks?, .ps?] | map(select(type == "string")) | join(" ") | ascii_downcase);
+  def is_bad_name:
+    (node_name | tostring | ascii_downcase) as $name
+    | ($name | contains("app not supported") or contains("excash.org") or contains("0.0.0.0"));
+  def is_double_route: (node_name | tostring | contains("/"));
+  [configs[] as $config
+    | ($config.outbounds // [])[]
+    | (provider_label($config.remarks // "")) as $label
+    | select($provider_mode == "dino"
+        and $enabled == "1"
+        and protocol == "vless"
+        and (transport | IN("xhttp", "splithttp") | not)
+        and ($label | contains("lte") | not)
+        and (is_bad_name | not)
+        and (is_double_route | not)
+        and ((($label | contains("yt")) and ($label | contains("без рекламы"))) | not))]
+  | length
+' "$src" 2>/dev/null)"
+case "$dino_youtube_filtered_nodes" in ''|*[!0-9]*) dino_youtube_filtered_nodes=0 ;; esac
 case "$raw_source_nodes" in ''|*[!0-9]*) raw_source_nodes=0 ;; esac
 case "$dropped_uri_xhttp" in ''|*[!0-9]*) dropped_uri_xhttp=0 ;; esac
 case "$dropped_uri_hysteria2" in ''|*[!0-9]*) dropped_uri_hysteria2=0 ;; esac
@@ -884,7 +956,10 @@ if [ "$kept_nodes" -lt "$required_min_nodes" ]; then
         "dropped_hysteria2=$hysteria2_nodes" \
         "dropped_shadowsocks=$shadowsocks_nodes" \
         "dropped_double_route=$double_route_nodes" \
+        "dropped_lte=$dino_lte_nodes" \
+        "dropped_dino_youtube_filter=$dino_youtube_filtered_nodes" \
         "gemini_only=$gemini_only" \
+        "dino_youtube_no_ads_only=$dino_youtube_no_ads_only" \
         "required_min_nodes=$required_min_nodes"
     exit 1
 fi
@@ -973,11 +1048,14 @@ write_status ok \
     "dropped_hysteria2=$hysteria2_nodes" \
     "dropped_shadowsocks=$shadowsocks_nodes" \
     "dropped_double_route=$double_route_nodes" \
+    "dropped_lte=$dino_lte_nodes" \
+    "dropped_dino_youtube_filter=$dino_youtube_filtered_nodes" \
     "gemini_only=$gemini_only" \
+    "dino_youtube_no_ads_only=$dino_youtube_no_ads_only" \
     "required_min_nodes=$required_min_nodes" \
     "output_path=$OUTPUT_PATH" \
     "persistent_output=$PERSISTENT_OUTPUT" \
     "feed_url=$FEED_URL" \
     "netshift_update=ok" || exit 1
 
-log "updated clean subscription: provider=$provider_mode source=$source_nodes kept=$kept_nodes dropped=$dropped_nodes xhttp=$xhttp_nodes hysteria2=$hysteria2_nodes shadowsocks=$shadowsocks_nodes double_route=$double_route_nodes gemini_only=$gemini_only"
+log "updated clean subscription: provider=$provider_mode source=$source_nodes kept=$kept_nodes dropped=$dropped_nodes xhttp=$xhttp_nodes hysteria2=$hysteria2_nodes shadowsocks=$shadowsocks_nodes double_route=$double_route_nodes lte=$dino_lte_nodes youtube_filter=$dino_youtube_filtered_nodes gemini_only=$gemini_only dino_youtube_no_ads_only=$dino_youtube_no_ads_only"

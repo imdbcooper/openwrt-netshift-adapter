@@ -22,8 +22,9 @@ It should not become a second VPN manager or duplicate NetShift. Its primary pro
 
 The following capabilities are implemented. Existing static and settings-focused tests protect part of this foundation; the first roadmap stages add missing boot and refresh behavioral coverage.
 
-- [x] exCash JSON and PhantomFlow URI/base64 input modes
+- [x] exCash and DINO JSON plus PhantomFlow URI/base64 input modes
 - [x] provider-specific protocol and transport filtering
+- [x] DINO HWID requests, country labels, LTE exclusion, and optional YouTube ad-free subset
 - [x] minimum-node guard and last-valid provider cache
 - [x] last-known-good accepted feed
 - [x] loopback-only private feed outside `/www`
@@ -34,6 +35,7 @@ The following capabilities are implemented. Existing static and settings-focused
 - [x] secret-blind LuCI and restricted rpcd ACL
 - [x] transactional LuCI settings with rollback
 - [x] static security checks and settings fault-injection tests
+- [x] sanitized DINO regression fixture for names, LTE removal, and the optional YouTube subset
 
 ## Guiding Priorities
 
@@ -73,13 +75,14 @@ The following capabilities are implemented. Existing static and settings-focused
 
 ### Work
 
-- [ ] Add sanitized fixtures for both provider modes.
+- [ ] Add sanitized fixtures for all three provider modes.
 - [ ] Cover valid, malformed, empty, mixed-protocol, XHTTP-only, duplicate-tag, and below-`min_nodes` inputs.
 - [ ] Add behavioral tests for download failure, valid cache fallback, invalid cache rejection, listener mismatch, NetShift rejection, persistent publication failure, schedule reconciliation failure, and legacy cleanup failure.
 - [ ] Assert provider-specific behavior:
   - PhantomFlow excludes Shadowsocks, Hysteria2, XHTTP, and splitHTTP;
   - PhantomFlow preserves source display names and ignores the exCash name map;
   - exCash retains its existing supported protocol policy;
+  - DINO keeps supported VLESS, derives display names from parent remarks, excludes LTE groups, and applies the optional YouTube ad-free subset only when enabled;
   - dropped-node counters are calculated from the raw source.
 - [ ] Add semantic candidate validation:
   - non-empty and unique tags;
@@ -186,7 +189,7 @@ The following capabilities are implemented. Existing static and settings-focused
 ### Work
 
 - [ ] Define a small provider adapter contract for download, decode, normalize, filtering policy, and raw counters.
-- [ ] Move exCash and PhantomFlow logic into separate provider modules.
+- [ ] Move exCash, PhantomFlow, and DINO logic into separate provider modules.
 - [ ] Keep locking, private storage, validation, NetShift import, rollback, scheduling, and status in the common core.
 - [ ] Validate provider names against a fixed module allowlist; never source arbitrary UCI paths.
 - [ ] Add contract tests shared by every provider module.
@@ -195,7 +198,7 @@ The following capabilities are implemented. Existing static and settings-focused
 ### Exit Criteria
 
 - The common pipeline contains no provider-specific parsing logic.
-- Both existing providers pass the same contract suite.
+- All three existing providers pass the same contract suite.
 - Adding a provider does not require changing transaction, deployment, or private-feed code.
 
 ## 0.8: Continuous Integration and Compatibility Matrix
@@ -226,7 +229,7 @@ The following capabilities are implemented. Existing static and settings-focused
 
 - [ ] Reproducible OpenWrt package installation and upgrade.
 - [ ] State schema and tested migrations.
-- [ ] Provider module contract with exCash and PhantomFlow implementations.
+- [ ] Provider module contract with exCash, PhantomFlow, and DINO implementations.
 - [ ] Sanitized provider fixtures and full refresh fault-injection coverage.
 - [ ] Semantic candidate validation.
 - [ ] Structured secret-safe status and `health` command.

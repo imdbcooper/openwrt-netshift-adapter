@@ -23,6 +23,19 @@ grep -F 'restore_netshift_feed_url' "$ADAPTER" >/dev/null
 grep -F 'flock -n 9' "$ADAPTER" >/dev/null
 grep -F 'mktemp -d "$RUNTIME_DIR/run.XXXXXX"' "$ADAPTER" >/dev/null
 grep -F 'source_cache="$STATE_DIR/last-valid-source.$provider_mode"' "$ADAPTER" >/dev/null
+grep -F 'provider_mode == "dino"' "$ADAPTER" >/dev/null
+grep -F '($protocol == "vless")' "$ADAPTER" >/dev/null
+grep -F 'contains("lte")' "$ADAPTER" >/dev/null
+grep -F '__provider_remarks: ($config.remarks // "")' "$ADAPTER" >/dev/null
+grep -F 'del(.__provider_remarks)' "$ADAPTER" >/dev/null
+grep -F 'dino_youtube_no_ads_only' "$ADAPTER" >/dev/null
+grep -F 'contains("без рекламы")' "$ADAPTER" >/dev/null
+grep -F '($provider_mode == "dino") or ($gemini_only != "1")' "$ADAPTER" >/dev/null
+grep -F 'dino_hwid="$(generate_hwid 2>/dev/null)"' "$ADAPTER" >/dev/null
+grep -F 'type generate_hwid >/dev/null 2>&1 || return 1' "$ADAPTER" >/dev/null
+grep -F 'header = "X-HWID: %s"' "$ADAPTER" >/dev/null
+grep -F 'provider.value("dino", _("DINO"))' "$LUCI" >/dev/null
+grep -F 'youtube.depends("provider_mode", "dino")' "$LUCI" >/dev/null
 grep -F 'chmod "$file_mode" "$temp_file"' "$ADAPTER" >/dev/null
 grep -F 'publish_if_changed "$clean" "$OUTPUT_PATH" 0644' "$ADAPTER" >/dev/null
 grep -F 'chmod 0644 "$RUNTIME_FEED"' "$SERVICE" >/dev/null

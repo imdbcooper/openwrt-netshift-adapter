@@ -58,12 +58,13 @@ netshift_happ_adapter.main.provider_mode=excash
 netshift_happ_adapter.main.user_agent=Happ/1.0
 netshift_happ_adapter.main.min_nodes=1
 netshift_happ_adapter.main.gemini_only=0
+netshift_happ_adapter.main.dino_youtube_no_ads_only=0
 EOF
     cat > "$CASE_DIR/etc/config/netshift" <<'EOF'
 netshift.main.subscription_update_interval=1h
 EOF
     printf '%s\n' 'https://old.example.invalid/subscription' > "$CASE_DIR/etc/netshift-happ-adapter/source.url"
-    printf '%s\n' '{"settings":{"enabled":"1","provider_mode":"excash","user_agent":"Happ/1.0","min_nodes":"1","gemini_only":"0","source_configured":"1"}}' > "$CASE_DIR/tmp/settings.original"
+    printf '%s\n' '{"settings":{"enabled":"1","provider_mode":"excash","user_agent":"Happ/1.0","min_nodes":"1","gemini_only":"0","dino_youtube_no_ads_only":"0","source_configured":"1"}}' > "$CASE_DIR/tmp/settings.original"
     mkdir -p "$CASE_DIR/tmp/run/netshift-happ-adapter"
     cp "$CASE_DIR/tmp/settings.original" "$CASE_DIR/tmp/run/netshift-happ-adapter/settings.json"
     cp "$CASE_DIR/etc/config/netshift_happ_adapter" "$CASE_DIR/config.original"
@@ -73,7 +74,7 @@ EOF
 
 write_valid_pending() {
     cat > "$CASE_DIR/etc/netshift-happ-adapter/settings.json.pending" <<'EOF'
-{"enabled":"0","provider_mode":"phantomflow","user_agent":"Happ/2.0","min_nodes":"7","gemini_only":"1","source_url":"https://new.example.invalid/subscription"}
+{"enabled":"0","provider_mode":"phantomflow","user_agent":"Happ/2.0","min_nodes":"7","gemini_only":"1","dino_youtube_no_ads_only":"0","source_url":"https://new.example.invalid/subscription"}
 EOF
 }
 
@@ -304,13 +305,31 @@ cmp -s "$CASE_DIR/source.original" "$CASE_DIR/etc/netshift-happ-adapter/source.u
 TESTS_RUN=$((TESTS_RUN + 1))
 printf 'ok - valid settings commit\n'
 
+new_case dino-provider-mode
+cat > "$CASE_DIR/etc/netshift-happ-adapter/settings.json.pending" <<'EOF'
+{"enabled":"1","provider_mode":"dino","user_agent":"Happ/3.3.6","min_nodes":"10","gemini_only":"0","dino_youtube_no_ads_only":"1","source_url":"https://dino.example.invalid/subscription"}
+EOF
+run_adapter || fail 'DINO provider settings failed'
+grep -F 'dino' "$CASE_DIR/etc/config/netshift_happ_adapter" >/dev/null || fail 'DINO provider mode did not commit UCI'
+grep -F 'dino' "$CASE_DIR/tmp/run/netshift-happ-adapter/settings.json" >/dev/null || fail 'DINO provider mode did not publish snapshot'
+grep -F 'netshift_happ_adapter.main.dino_youtube_no_ads_only=1' "$CASE_DIR/etc/config/netshift_happ_adapter" >/dev/null || fail 'DINO YouTube filter did not commit UCI'
+jq -e '.settings.dino_youtube_no_ads_only == "1"' "$CASE_DIR/tmp/run/netshift-happ-adapter/settings.json" >/dev/null || fail 'DINO YouTube filter did not publish snapshot'
+TESTS_RUN=$((TESTS_RUN + 1))
+printf 'ok - DINO provider mode accepted\n'
+
+new_case invalid-dino-youtube-filter
+cat > "$CASE_DIR/etc/netshift-happ-adapter/settings.json.pending" <<'EOF'
+{"enabled":"1","provider_mode":"dino","user_agent":"Happ/3.3.6","min_nodes":"1","gemini_only":"0","dino_youtube_no_ads_only":"2","source_url":"https://dino.example.invalid/subscription"}
+EOF
+expect_failure_unchanged 'invalid DINO YouTube filter rollback'
+
 new_case invalid-json
 printf '%s\n' '{invalid' > "$CASE_DIR/etc/netshift-happ-adapter/settings.json.pending"
 expect_failure_unchanged 'invalid JSON rollback'
 
 new_case invalid-source-type
 cat > "$CASE_DIR/etc/netshift-happ-adapter/settings.json.pending" <<'EOF'
-{"enabled":"1","provider_mode":"excash","user_agent":"Happ/1.0","min_nodes":"1","gemini_only":"0","source_url":false}
+{"enabled":"1","provider_mode":"excash","user_agent":"Happ/1.0","min_nodes":"1","gemini_only":"0","dino_youtube_no_ads_only":"0","source_url":false}
 EOF
 expect_failure_unchanged 'invalid source type rollback'
 

@@ -35,7 +35,13 @@ http://127.0.0.1:9080/main-clean.json
 
 ## Current capabilities
 
-- Input: exCash JSON subscriptions with `outbounds`, plus PhantomFlow URI-list and base64 URI-list subscriptions.
+- Input: exCash and DINO JSON subscriptions with `outbounds`, plus PhantomFlow URI-list and base64 URI-list subscriptions.
+- DINO mode keeps only `vless` outbounds and uses each parent configuration's provider-supplied `remarks` as the node name, matching the country labels shown by Happ.
+- DINO mode drops nodes whose parent configuration remarks or outbound tag/name/remarks contains `LTE` (case-insensitive), including the provider's LTE bypass groups.
+- Optional DINO-only **YouTube ad-free nodes only** mode keeps configurations whose original Happ name contains `YT без рекламы`; LTE bypass nodes remain excluded.
+- The DINO YouTube-only subset intentionally uses an effective minimum of one node, so a configured general `min_nodes` value does not reject the currently small provider-defined group.
+- DINO mode ignores `gemini_only`; the Gemini restriction is not applied to DINO sources.
+- DINO requests use NetShift's deterministic router HWID in the required `X-HWID` header; the value is never exposed through LuCI or status output.
 - Supported protocols after filtering:
   - `vless`
   - `trojan`
@@ -69,13 +75,14 @@ Run the static security assertions and the isolated behavioral fault-injection s
 ```sh
 sh tests/security-check.sh
 sh tests/behavior-save-settings.sh
+sh tests/dino-filter.sh
 ```
 
-The behavioral suite requires `bubblewrap`. It executes the real adapter entrypoint in a temporary mount namespace and verifies transactional rollback for malformed settings, UCI failures, secret and snapshot publication failures, unsafe symlinks, schedule reconciliation failures, and lock contention. It does not access the provider or the host's OpenWrt configuration.
+The settings behavioral suite requires `bubblewrap`. It executes the real adapter entrypoint in a temporary mount namespace and verifies transactional rollback for malformed settings, UCI failures, secret and snapshot publication failures, unsafe symlinks, schedule reconciliation failures, and lock contention. The sanitized DINO fixture executes the exact embedded jq filter and verifies parent `remarks` naming, mandatory LTE/XHTTP removal, the optional YouTube subset, and isolation from PhantomFlow. Tests do not access the provider or the host's OpenWrt configuration.
 
 ## Requirements
 
-Tested on OpenWrt 25.x with NetShift 0.9.6 and standard `sing-box`.
+Tested on OpenWrt 25.x with NetShift 0.9.6 and standard `sing-box` 1.12.17. NetShift 0.9.6 was still the latest official NetShift release when this compatibility matrix was verified on August 22, 2026.
 
 Required packages:
 
@@ -126,6 +133,15 @@ The migration validates the existing feed, serves and byte-checks it over loopba
 
 Set the provider URL through the blank password-style **New source URL** field in LuCI. The adapter stores it as `/etc/netshift-happ-adapter/source.url` with mode `0600`, outside UCI/rpcd. Existing installations with `option source_url` are migrated automatically on the first update. Do not commit real subscription URLs to Git.
 
+### DINO settings
+
+- Select **DINO** as the provider to enable its provider-specific policy.
+- DINO always keeps only supported VLESS nodes, removes XHTTP/splitHTTP, and excludes all configurations whose provider label contains `LTE`.
+- Enable **YouTube ad-free nodes only** to retain only DINO configurations whose original Happ label contains `YT без рекламы`.
+- The YouTube option is displayed only for DINO and has no effect on exCash or PhantomFlow.
+- `gemini_only` is ignored for DINO.
+- DINO requests use NetShift's deterministic router HWID through a root-only curl configuration; the HWID and source URL are not exposed in LuCI or status output.
+
 Reload LuCI services and clear LuCI caches:
 
 ```sh
@@ -173,12 +189,17 @@ Common values:
 
 ```text
 last_update=ok
+provider_mode=dino
 source_nodes=291
 kept_nodes=35
 dropped_nodes=256
 dropped_xhttp=25
 dropped_double_route=3
+dropped_lte=31
+dropped_dino_youtube_filter=10
 gemini_only=0
+dino_youtube_no_ads_only=1
+required_min_nodes=1
 output_path=/tmp/run/netshift-happ-feed/main-clean.json
 persistent_output=/etc/netshift-happ-adapter/main-clean.json
 feed_url=http://127.0.0.1:9080/main-clean.json
@@ -194,7 +215,11 @@ Meaning:
 - `dropped_nodes` — nodes removed by filtering or unsupported by NetShift/sing-box.
 - `dropped_xhttp` — nodes using XHTTP/split HTTP, unsupported by the standard OpenWrt `sing-box` package.
 - `dropped_double_route` — nodes removed because their mapped name contains a double-route chain.
+- `dropped_lte` — DINO VLESS nodes removed because the provider configuration or outbound label contains `LTE`.
+- `dropped_dino_youtube_filter` — otherwise eligible DINO VLESS nodes removed by the optional YouTube ad-free filter.
 - `gemini_only` — `1` when the adapter keeps only VLESS Reality TCP nodes that match the Gemini-working pattern, excluding known bad exit IPs.
+- `dino_youtube_no_ads_only` — `1` when the DINO-only `YT без рекламы` subset is enabled.
+- `required_min_nodes` — effective safety threshold used for the current refresh; restrictive Gemini and DINO YouTube-only modes use `1`.
 
 Failure values include:
 
@@ -256,7 +281,13 @@ http://127.0.0.1:9080/main-clean.json
 
 ## Что сейчас умеет
 
-- Входные форматы: JSON-подписка exCash с `outbounds`, а также URI-list и base64 URI-list подписки PhantomFlow.
+- Входные форматы: JSON-подписки exCash и DINO с `outbounds`, а также URI-list и base64 URI-list подписки PhantomFlow.
+- Режим DINO оставляет только outbounds `vless` и использует провайдерское поле `remarks` родительской конфигурации как имя узла, сохраняя названия стран из Happ.
+- Режим DINO отбрасывает узлы, где в `remarks` родительской конфигурации или tag/name/remarks outbound встречается `LTE` без учёта регистра, включая группы обхода LTE.
+- Дополнительная галочка DINO **Только ноды YouTube без рекламы** оставляет конфигурации, в исходном названии Happ которых есть `YT без рекламы`; LTE-обходы при этом по-прежнему исключаются.
+- Для намеренно небольшой DINO-группы YouTube применяется эффективный минимум в одну ноду, поэтому общий `min_nodes` не блокирует корректный небольшой результат.
+- Режим DINO игнорирует `gemini_only`; ограничение Gemini к DINO-источникам не применяется.
+- Для запросов DINO используется детерминированный HWID роутера из NetShift в обязательном заголовке `X-HWID`; значение не выводится в LuCI или статус.
 - Поддерживаемые протоколы после фильтрации:
   - `vless`
   - `trojan`
@@ -284,7 +315,7 @@ http://127.0.0.1:9080/main-clean.json
 
 ## Требования
 
-Проверялось на OpenWrt 25.x с NetShift 0.9.6 и стандартным `sing-box`.
+Проверялось на OpenWrt 25.x с NetShift 0.9.6 и стандартным `sing-box` 1.12.17. На момент повторной проверки 22 августа 2026 года NetShift 0.9.6 оставался последним официальным релизом NetShift.
 
 Нужные пакеты:
 
@@ -335,6 +366,15 @@ vi /etc/config/netshift_happ_adapter
 
 Укажите ссылку провайдера через пустое парольное поле **New source URL** в LuCI. Адаптер сохраняет её в `/etc/netshift-happ-adapter/source.url` с правами `0600`, вне UCI/rpcd. На существующей установке `option source_url` автоматически переносится при первом обновлении. Не коммитьте реальные ссылки подписок в Git.
 
+### Настройки DINO
+
+- Выберите провайдера **DINO**, чтобы включить его отдельную политику фильтрации.
+- DINO всегда оставляет только поддерживаемые VLESS-ноды, удаляет XHTTP/splitHTTP и исключает все конфигурации, где провайдерское имя содержит `LTE`.
+- Галочка **YouTube ad-free nodes only** оставляет только DINO-конфигурации, в исходном названии Happ которых есть `YT без рекламы`.
+- Галочка показывается только для DINO и не влияет на exCash или PhantomFlow.
+- Настройка `gemini_only` для DINO игнорируется.
+- DINO получает детерминированный HWID роутера через root-only curl-конфигурацию; HWID и ссылка подписки не выводятся в LuCI или статус.
+
 Перезагрузите LuCI-сервисы и очистите кэш LuCI:
 
 ```sh
@@ -382,12 +422,17 @@ config section 'main'
 
 ```text
 last_update=ok
+provider_mode=dino
 source_nodes=291
 kept_nodes=35
 dropped_nodes=256
 dropped_xhttp=25
 dropped_double_route=3
+dropped_lte=31
+dropped_dino_youtube_filter=10
 gemini_only=0
+dino_youtube_no_ads_only=1
+required_min_nodes=1
 output_path=/tmp/run/netshift-happ-feed/main-clean.json
 persistent_output=/etc/netshift-happ-adapter/main-clean.json
 feed_url=http://127.0.0.1:9080/main-clean.json
@@ -403,7 +448,11 @@ updated_at=...
 - `dropped_nodes` — сколько узлов отброшено.
 - `dropped_xhttp` — сколько узлов использовали XHTTP/split HTTP, который не поддерживается стандартным OpenWrt `sing-box`.
 - `dropped_double_route` — сколько узлов отброшено из-за названий с цепочкой double-route.
+- `dropped_lte` — сколько DINO VLESS-нод исключено из-за `LTE` в имени конфигурации или outbound.
+- `dropped_dino_youtube_filter` — сколько подходящих DINO VLESS-нод исключено опциональным фильтром YouTube без рекламы.
 - `gemini_only` — `1`, если адаптер оставляет только VLESS Reality TCP-ноды с паттерном, похожим на рабочий для Gemini, исключая известные плохие exit IP/ASN-группы.
+- `dino_youtube_no_ads_only` — `1`, если включена DINO-галочка `YT без рекламы`.
+- `required_min_nodes` — фактический минимальный порог текущего обновления; ограниченные режимы Gemini и DINO YouTube используют значение `1`.
 
 Возможные ошибки:
 

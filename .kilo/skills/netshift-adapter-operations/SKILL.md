@@ -13,7 +13,7 @@ Use this workflow for changes to the OpenWrt NetShift Happ Adapter. The router m
 Treat these as required invariants unless the user explicitly requests an architectural change:
 
 - The provider subscription is fetched and filtered by `files/usr/lib/netshift-happ-adapter.sh`.
-- Supported provider modes are `excash` and `phantomflow`; keep the public UI provider-neutral as **Happ Adapter**.
+- Supported provider modes are `excash`, `phantomflow`, and `dino`; keep the public UI provider-neutral as **Happ Adapter**.
 - The accepted persistent feed is `/etc/netshift-happ-adapter/main-clean.json` with mode `0600`.
 - The served runtime feed is `/tmp/run/netshift-happ-feed/main-clean.json` inside a root-owned `0700` directory.
 - A dedicated `uhttpd` instance serves the feed only at `http://127.0.0.1:9080/main-clean.json`.
@@ -58,6 +58,7 @@ Run all local checks after non-trivial changes:
 ```sh
 sh tests/security-check.sh
 sh tests/behavior-save-settings.sh
+sh tests/dino-filter.sh
 git diff --check
 ```
 
@@ -70,6 +71,9 @@ Also run `sh -n` on changed shell scripts. Use `busybox sh -n` when BusyBox comp
 - For exCash, preserve the existing supported protocol behavior unless the user requests a policy change.
 - Ignore the exCash name map for PhantomFlow; preserve provider node names there.
 - Count raw PhantomFlow URI nodes before filtering so dropped-protocol counters remain accurate.
+- For DINO, send NetShift's deterministic `generate_hwid` value in `X-HWID`, keep only supported VLESS, use each parent configuration's `remarks` as its display name, and always exclude LTE-labelled groups.
+- Apply `dino_youtube_no_ads_only` only in DINO mode. It keeps parent configurations labelled `YT без рекламы`; LTE exclusion remains mandatory, and the effective minimum is one node for this deliberately small subset.
+- Never expose DINO HWID, source URLs, or generated outbound credentials in LuCI, status, logs, tests, or reports.
 - Enforce `min_nodes` before replacing a working feed.
 - Do not weaken filtering merely to make a refresh pass.
 
